@@ -1,0 +1,12 @@
+{
+  "name": "Sistema 825 AutoSpa",
+  "short_name": "825 Sistema",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#09090a",
+  "theme_color": "#09090a",
+  "icons": [
+    { "src": "../img/marca/apple-touch-icon.png", "sizes": "180x180", "type": "image/png" }
+  ]
+}

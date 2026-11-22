@@ -1,0 +1,677 @@
+// =========================================================
+// 825 AutoSpa — Sistema interno (lavados, citas, empleados,
+// horarios, reportes). Vanilla JS + Supabase.
+// La seguridad real está en la base (Row Level Security);
+// aquí solo se esconden las secciones que no te tocan.
+// =========================================================
+(() => {
+  const C = window.APP_CONFIG || {};
+  const $ = (s, el = document) => el.querySelector(s);
+  const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+  const show = id => ['auth', 'pending', 'app', 'offline'].forEach(x => { $('#' + x).hidden = x !== id; });
+
+  if (!C.SUPABASE_URL || !C.SUPABASE_ANON_KEY || !window.supabase) { show('offline'); return; }
+  const db = window.supabase.createClient(C.SUPABASE_URL, C.SUPABASE_ANON_KEY);
+
+  // ---------- Utilidades ----------
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const money = n => n == null ? '—' : new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN', maximumFractionDigits: 0 }).format(n);
+  const moneyShort = n => n >= 1000 ? '$' + (n / 1000).toFixed(n >= 10000 ? 0 : 1) + 'k' : '$' + Math.round(n);
+  const ymd = (d = new Date()) => d.toLocaleDateString('en-CA', { timeZone: C.ZONA });
+  const addDays = (s, n) => { const d = new Date(s + 'T12:00:00'); d.setDate(d.getDate() + n); return ymd(d); };
+  const dayStart = s => new Date(s + 'T00:00:00').toISOString();
+  const fmtDay = s => new Date(s + 'T12:00:00').toLocaleDateString('es-MX', { weekday: 'short', day: 'numeric', month: 'short' });
+  const fmtTime = t => { if (!t) return ''; const [h, m] = t.split(':').map(Number); return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')}${h < 12 ? ' am' : ' pm'}`; };
+  const fmtStamp = iso => new Date(iso).toLocaleString('es-MX', { timeZone: C.ZONA, day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+  const telMx = t => { const d = String(t || '').replace(/\D/g, ''); return d.length === 10 ? '52' + d : d; };
+  const TIPOS = { carro: 'Carro', camioneta: 'Camioneta', familiar: 'Familiar grande', moto: 'Moto', otro: 'Otro' };
+  const PAGOS = { efectivo: 'Efectivo', tarjeta: 'Tarjeta', transferencia: 'Transferencia' };
+  const ESTADOS = { pendiente: 'Pendiente', confirmada: 'Confirmada', atendida: 'Atendida', cancelada: 'Cancelada', no_vino: 'No vino' };
+  const DIAS = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+  const DIAS_C = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
+
+  const S = { me: null, isAdmin: false, servicios: [], empleados: [], view: 'hoy', arg: undefined };
+  let main = $('#main');
+  const servName = id => S.servicios.find(s => s.id === id)?.nombre || '—';
+  const empName = id => S.empleados.find(e => e.id === id)?.nombre || '—';
+
+  let toastT;
+  const toast = (msg, kind = '') => {
+    const t = $('#toast'); t.textContent = msg; t.dataset.kind = kind; t.classList.add('is-on');
+    clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('is-on'), 3200);
+  };
+  const fail = err => {
+    console.error(err);
+    const m = err?.message || String(err);
+    toast(/JWT|token/i.test(m) ? 'Tu sesión expiró. Vuelve a entrar.' : /violates row-level|permission/i.test(m) ? 'No tienes permiso para esto.' : 'Error: ' + m, 'error');
+  };
+  const chips = (name, options, value) => `<div class="chips" role="group" data-chips="${name}">${
+    Object.entries(options).map(([k, v]) => `<button type="button" class="chip" data-value="${k}" aria-pressed="${k === value}">${esc(v)}</button>`).join('')
+  }</div><input type="hidden" name="${name}" value="${esc(value)}">`;
+  const wireChips = el => $$('[data-chips]', el).forEach(g => {
+    const input = g.nextElementSibling;
+    g.addEventListener('click', e => {
+      const b = e.target.closest('.chip'); if (!b) return;
+      $$('.chip', g).forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+      input.value = b.dataset.value; input.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+  });
+  const servOptions = (sel, onlyActive = true) => S.servicios.filter(s => !onlyActive || s.activo)
+    .map(s => `<option value="${s.id}" ${s.id === sel ? 'selected' : ''}>${esc(s.nombre)}</option>`).join('');
+  const empOptions = (sel, withNone = false) => (withNone ? '<option value="">— Sin asignar —</option>' : '') +
+    S.empleados.filter(e => e.activo).map(e => `<option value="${e.id}" ${e.id === sel ? 'selected' : ''}>${esc(e.nombre)}</option>`).join('');
+
+  // Hoja modal
+  const sheet = (title, html) => {
+    const el = document.createElement('div');
+    el.className = 'sheet';
+    el.innerHTML = `<div class="sheet__panel" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+      <div class="sheet__head"><h2>${esc(title)}</h2><button type="button" class="icon-btn" data-close aria-label="Cerrar"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>${html}</div>`;
+    const close = () => { el.remove(); document.removeEventListener('keydown', onKey); };
+    const onKey = e => { if (e.key === 'Escape') close(); };
+    el.addEventListener('click', e => { if (e.target === el || e.target.closest('[data-close]')) close(); });
+    document.addEventListener('keydown', onKey);
+    document.body.appendChild(el);
+    wireChips(el);
+    setTimeout(() => $('input, select, textarea', el)?.focus(), 50);
+    return { el, close };
+  };
+  // Botón de dos toques para acciones destructivas (sin diálogos del navegador)
+  const confirmTwice = (btn, fn) => {
+    if (btn.dataset.armed) { fn(); return; }
+    btn.dataset.armed = '1'; const old = btn.textContent; btn.textContent = '¿Seguro? Toca otra vez';
+    setTimeout(() => { delete btn.dataset.armed; btn.textContent = old; }, 3000);
+  };
+  const downloadCsv = (name, rows) => {
+    const csv = '﻿' + rows.map(r => r.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  };
+
+  // =========================================================
+  // Acceso
+  // =========================================================
+  const loginForm = $('#loginForm');
+  const authMsg = $('.form-msg', loginForm);
+  const setMode = mode => {
+    loginForm.dataset.mode = mode;
+    $$('[data-only]', loginForm).forEach(el => { el.hidden = !el.dataset.only.split(' ').includes(mode); });
+    loginForm.password.required = mode !== 'reset';
+    loginForm.password.autocomplete = mode === 'signup' ? 'new-password' : 'current-password';
+    const btn = $('[type=submit]', loginForm); btn.textContent = btn.dataset['label' + mode[0].toUpperCase() + mode.slice(1)];
+    $$('.auth__links [data-mode]').forEach(b => { b.hidden = b.dataset.mode === mode; });
+    authMsg.textContent = '';
+  };
+  $$('.auth__links [data-mode]').forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode)));
+  setMode('login');
+
+  loginForm.addEventListener('submit', async e => {
+    e.preventDefault();
+    const mode = loginForm.dataset.mode, email = loginForm.email.value.trim(), password = loginForm.password.value;
+    const btn = $('[type=submit]', loginForm); btn.disabled = true;
+    const say = (t, k = '') => { authMsg.textContent = t; authMsg.dataset.kind = k; };
+    const back = location.origin + location.pathname;
+    try {
+      if (mode === 'login') {
+        const { error } = await db.auth.signInWithPassword({ email, password });
+        if (error) throw error;
+      } else if (mode === 'signup') {
+        if (password.length < 8) throw new Error('La contraseña debe tener al menos 8 caracteres.');
+        const { error } = await db.auth.signUp({ email, password, options: { emailRedirectTo: back } });
+        if (error) throw error;
+        say('Listo. Revisa tu correo para confirmar la cuenta y luego entra.', 'ok');
+      } else {
+        const { error } = await db.auth.resetPasswordForEmail(email, { redirectTo: back });
+        if (error) throw error;
+        say('Te enviamos un enlace para cambiar tu contraseña.', 'ok');
+      }
+    } catch (err) {
+      say(/Invalid login/i.test(err.message) ? 'Correo o contraseña incorrectos.' : /confirm/i.test(err.message) ? 'Primero confirma tu correo (revisa tu bandeja).' : err.message, 'error');
+    } finally { btn.disabled = false; }
+  });
+
+  const newPassword = () => {
+    const { el, close } = sheet('Nueva contraseña', `<form><label class="field"><span>Contraseña nueva</span><input name="p" type="password" minlength="8" required autocomplete="new-password"></label><button class="btn btn--block">Guardar</button></form>`);
+    $('form', el).addEventListener('submit', async e => {
+      e.preventDefault();
+      const { error } = await db.auth.updateUser({ password: e.target.p.value });
+      if (error) return fail(error);
+      close(); toast('Contraseña actualizada');
+    });
+  };
+
+  $$('[data-action=logout]').forEach(b => b.addEventListener('click', async () => {
+    await db.auth.signOut(); S.me = null; document.body.classList.remove('is-admin'); show('auth');
+  }));
+
+  let booting = false;
+  async function boot() {
+    if (booting) return; booting = true;
+    try {
+      const { data: { session } } = await db.auth.getSession();
+      if (!session) { show('auth'); return; }
+      const { data: me, error } = await db.rpc('mi_empleado');
+      if (error) throw error;
+      if (!me || !me.id) { $('.pending-email').textContent = session.user.email; show('pending'); return; }
+      S.me = me; S.isAdmin = me.rol === 'admin';
+      document.body.classList.toggle('is-admin', S.isAdmin);
+      $('.me-name').textContent = me.nombre;
+      $('.me-role').textContent = S.isAdmin ? 'Administrador' : 'Empleado';
+      await loadCatalogs();
+      show('app');
+      go((location.hash || '#hoy').slice(1));
+    } catch (err) { fail(err); show('auth'); }
+    finally { booting = false; }
+  }
+  async function loadCatalogs() {
+    const [s, e] = await Promise.all([
+      db.from('servicios').select('*').order('orden'),
+      db.from('empleados').select('*').order('nombre'),
+    ]);
+    if (s.error) throw s.error; if (e.error) throw e.error;
+    S.servicios = s.data; S.empleados = e.data;
+  }
+  db.auth.onAuthStateChange((ev) => {
+    if (ev === 'PASSWORD_RECOVERY') { boot().then(newPassword); return; }
+    if (ev === 'SIGNED_IN' && !S.me) boot();
+    if (ev === 'SIGNED_OUT') { S.me = null; show('auth'); }
+  });
+
+  // =========================================================
+  // Navegación
+  // =========================================================
+  const VIEWS = {};
+  const ADMIN_ONLY = ['reportes', 'empleados', 'ajustes'];
+  function go(view, arg) {
+    if (!VIEWS[view] || (ADMIN_ONLY.includes(view) && !S.isAdmin)) view = 'hoy';
+    S.view = view; S.arg = arg;
+    if (location.hash !== '#' + view) history.replaceState(null, '', '#' + view);
+    $$('.tabs [data-view]').forEach(b => b.classList.toggle('is-active', b.dataset.view === view));
+    // Contenedor nuevo en cada vista: así no se acumulan los eventos de vistas anteriores
+    const fresh = main.cloneNode(false); main.replaceWith(fresh); main = fresh;
+    main.innerHTML = '<p class="empty">Cargando…</p>';
+    window.scrollTo(0, 0);
+    VIEWS[view](arg).catch(fail);
+  }
+  $$('.tabs [data-view]').forEach(b => b.addEventListener('click', () => go(b.dataset.view)));
+  addEventListener('hashchange', () => { if (S.me && location.hash.slice(1) !== S.view) go(location.hash.slice(1)); });
+
+  // =========================================================
+  // Citas (bloque reutilizable)
+  // =========================================================
+  const citaItem = c => {
+    const acts = [];
+    if (c.estado === 'pendiente') acts.push(['confirmar', 'Confirmar']);
+    if (['pendiente', 'confirmada'].includes(c.estado)) acts.push(['atender', 'Atender'], ['no_vino', 'No vino'], ['cancelar', 'Cancelar']);
+    return `<li class="item" data-cita="${c.id}">
+      <span class="item__time">${fmtTime(c.hora)}</span>
+      <div class="item__main"><strong>${esc(c.cliente_nombre)}</strong>
+        <small>${esc(c.servicios?.nombre || servName(c.servicio_id))} · ${esc(TIPOS[c.tipo_vehiculo] || '')}${c.vehiculo ? ' · ' + esc(c.vehiculo) : ''}</small>
+        ${c.notas ? `<small>“${esc(c.notas)}”</small>` : ''}</div>
+      <div class="item__side"><span class="badge badge--${c.estado}">${ESTADOS[c.estado]}</span>${c.origen === 'web' ? '<br><span class="badge badge--web">Web</span>' : ''}</div>
+      <div class="item__actions">
+        <a class="btn btn--sm btn--glass" href="https://wa.me/${telMx(c.cliente_telefono)}" target="_blank" rel="noopener">WhatsApp</a>
+        <a class="btn btn--sm btn--glass" href="tel:${esc(c.cliente_telefono)}">Llamar</a>
+        ${acts.map(([a, l]) => `<button type="button" class="btn btn--sm ${a === 'cancelar' || a === 'no_vino' ? 'btn--danger' : ''}" data-act="${a}">${l}</button>`).join('')}
+      </div></li>`;
+  };
+  const wireCitas = (listEl, list, refresh) => listEl.addEventListener('click', async e => {
+    const btn = e.target.closest('[data-act]'); if (!btn) return;
+    const id = Number(btn.closest('[data-cita]').dataset.cita);
+    const c = list.find(x => x.id === id); if (!c) return;
+    const act = btn.dataset.act;
+    if (act === 'atender') { go('registrar', { cita: c }); return; }
+    const estado = { confirmar: 'confirmada', no_vino: 'no_vino', cancelar: 'cancelada' }[act];
+    const run = async () => {
+      const { error } = await db.from('citas').update({ estado }).eq('id', id);
+      if (error) return fail(error);
+      if (act === 'confirmar') {
+        const txt = `Hola ${c.cliente_nombre}, te confirmamos tu cita en 825 AutoSpa el ${fmtDay(c.fecha)} a las ${fmtTime(c.hora)}. Te esperamos en Av. Cholula #19, Sanctorum.`;
+        window.open(`https://wa.me/${telMx(c.cliente_telefono)}?text=${encodeURIComponent(txt)}`, '_blank', 'noopener');
+      }
+      toast(ESTADOS[estado]); refresh();
+    };
+    act === 'confirmar' ? run() : confirmTwice(btn, run);
+  });
+
+  // =========================================================
+  // HOY
+  // =========================================================
+  VIEWS.hoy = async () => {
+    const hoy = ymd();
+    const [ci, la, ho] = await Promise.all([
+      db.from('citas').select('*, servicios(nombre)').eq('fecha', hoy).order('hora'),
+      db.from('lavados').select('*').gte('fecha', dayStart(hoy)).lt('fecha', dayStart(addDays(hoy, 1))).order('fecha', { ascending: false }),
+      db.from('horarios').select('*').eq('empleado_id', S.me.id).eq('dia_semana', new Date(hoy + 'T12:00:00').getDay()).maybeSingle(),
+    ]);
+    if (ci.error) throw ci.error; if (la.error) throw la.error;
+    const citas = ci.data, lavados = la.data;
+    const activas = citas.filter(c => ['pendiente', 'confirmada'].includes(c.estado));
+    const total = lavados.reduce((s, l) => s + Number(l.monto), 0);
+    const turno = ho.data ? `${fmtTime(ho.data.hora_inicio)} – ${fmtTime(ho.data.hora_fin)}` : 'Descanso';
+    main.innerHTML = `
+      <div class="view-head"><h1>Hoy</h1><span class="muted">${fmtDay(hoy)}</span></div>
+      <div class="tiles">
+        <div class="tile"><small>${S.isAdmin ? 'Autos lavados' : 'Tus lavados'}</small><strong>${lavados.length}</strong></div>
+        <div class="tile"><small>${S.isAdmin ? 'Ingresos' : 'Cobrado por ti'}</small><strong>${money(total)}</strong></div>
+        <div class="tile"><small>Citas por atender</small><strong>${activas.length}</strong><em>${activas[0] ? 'Próxima ' + fmtTime(activas[0].hora) : 'Sin pendientes'}</em></div>
+        <div class="tile"><small>Tu turno</small><strong style="font-size:1.2rem">${turno}</strong></div>
+      </div>
+      <button class="btn btn--block" type="button" data-go="registrar" style="margin-bottom:14px">+ Registrar lavado</button>
+      <section class="card"><h2>Citas de hoy</h2>${citas.length ? `<ul class="list" id="hoyCitas">${citas.map(citaItem).join('')}</ul>` : '<p class="empty">No hay citas hoy.</p>'}</section>
+      <section class="card"><h2>${S.isAdmin ? 'Lavados de hoy' : 'Tus lavados de hoy'}</h2>${lavados.length ? `<ul class="list">${lavados.map(l => `
+        <li class="item"><span class="item__time">${new Date(l.fecha).toLocaleTimeString('es-MX', { timeZone: C.ZONA, hour: 'numeric', minute: '2-digit' })}</span>
+        <div class="item__main"><strong>${esc(servName(l.servicio_id))}</strong><small>${esc(TIPOS[l.tipo_vehiculo])}${l.placas ? ' · ' + esc(l.placas) : ''}${l.vehiculo ? ' · ' + esc(l.vehiculo) : ''} · ${esc(empName(l.empleado_id))}</small></div>
+        <div class="item__side">${money(l.monto)}<br><small class="muted">${PAGOS[l.forma_pago]}</small></div></li>`).join('')}</ul>` : '<p class="empty">Aún no hay lavados registrados hoy.</p>'}</section>`;
+    $('[data-go]', main).addEventListener('click', () => go('registrar'));
+    const lc = $('#hoyCitas'); if (lc) wireCitas(lc, citas, () => go('hoy'));
+  };
+
+  // =========================================================
+  // REGISTRAR LAVADO
+  // =========================================================
+  VIEWS.registrar = async (arg = {}) => {
+    const c = arg.cita;
+    const guess = c?.servicio_id || S.servicios.find(s => s.activo)?.id;
+    main.innerHTML = `
+      <div class="view-head"><h1>Registrar lavado</h1></div>
+      ${c ? `<p class="card" style="padding:12px 14px">Cita de <strong>${esc(c.cliente_nombre)}</strong> · ${fmtTime(c.hora)}</p>` : ''}
+      <form class="card" id="lavForm" autocomplete="off">
+        <label class="field"><span>Tipo de vehículo</span></label>${chips('tipo_vehiculo', TIPOS, c?.tipo_vehiculo || 'carro')}
+        <label class="field"><span>Servicio</span><select name="servicio_id" required>${servOptions(guess)}</select></label>
+        <div class="grid2">
+          <label class="field"><span>Cobrado ($)</span><input name="monto" type="number" inputmode="decimal" min="0" step="1" required></label>
+          <label class="field"><span>Lo lavó</span><select name="empleado_id">${empOptions(S.me.id)}</select></label>
+        </div>
+        <label class="field"><span>Forma de pago</span></label>${chips('forma_pago', PAGOS, 'efectivo')}
+        <div class="grid2">
+          <label class="field"><span>Placas</span><input name="placas" maxlength="12" autocapitalize="characters"></label>
+          <label class="field"><span>Vehículo</span><input name="vehiculo" maxlength="80" placeholder="Marca, modelo, color" value="${esc(c?.vehiculo || '')}"></label>
+        </div>
+        <div class="grid2">
+          <label class="field"><span>Cliente</span><input name="cliente_nombre" maxlength="80" value="${esc(c?.cliente_nombre || '')}"></label>
+          <label class="field"><span>Teléfono</span><input name="cliente_telefono" type="tel" inputmode="tel" maxlength="20" value="${esc(c?.cliente_telefono || '')}"></label>
+        </div>
+        <label class="field"><span>Notas</span><textarea name="notas" maxlength="500" rows="2">${esc(c?.notas || '')}</textarea></label>
+        <button class="btn btn--block" type="submit">Guardar lavado</button>
+      </form>`;
+    const f = $('#lavForm');
+    wireChips(f);
+    let touched = false;
+    const fillPrice = () => { if (touched) return; const s = S.servicios.find(x => x.id === Number(f.servicio_id.value)); f.monto.value = s?.precio_base ?? ''; };
+    f.monto.addEventListener('input', () => { touched = true; });
+    f.servicio_id.addEventListener('change', fillPrice); fillPrice();
+    f.addEventListener('submit', async e => {
+      e.preventDefault();
+      const btn = $('[type=submit]', f); btn.disabled = true;
+      const tel = f.cliente_telefono.value.replace(/\D/g, '');
+      const row = {
+        tipo_vehiculo: f.tipo_vehiculo.value, servicio_id: Number(f.servicio_id.value), monto: Number(f.monto.value),
+        forma_pago: f.forma_pago.value, empleado_id: f.empleado_id.value || null,
+        placas: f.placas.value.trim().toUpperCase() || null, vehiculo: f.vehiculo.value.trim() || null,
+        cliente_nombre: f.cliente_nombre.value.trim() || null, cliente_telefono: tel.length >= 7 ? tel : null,
+        notas: f.notas.value.trim() || null, cita_id: c?.id || null,
+      };
+      const { error } = await db.from('lavados').insert(row);
+      btn.disabled = false;
+      if (error) return fail(error);
+      if (c) await db.from('citas').update({ estado: 'atendida' }).eq('id', c.id);
+      toast(`Lavado guardado · ${money(row.monto)}`);
+      c ? go('hoy') : go('registrar');
+    });
+  };
+
+  // =========================================================
+  // CITAS
+  // =========================================================
+  VIEWS.citas = async (fecha = ymd()) => {
+    const { data, error } = await db.from('citas').select('*, servicios(nombre)').eq('fecha', fecha).order('hora');
+    if (error) throw error;
+    main.innerHTML = `
+      <div class="view-head"><h1>Citas</h1><button class="btn btn--sm" type="button" id="nuevaCita">+ Nueva cita</button></div>
+      <div class="datebar">
+        <button class="icon-btn" type="button" data-shift="-1" aria-label="Día anterior"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
+        <input type="date" value="${fecha}" aria-label="Fecha">
+        <button class="icon-btn" type="button" data-shift="1" aria-label="Día siguiente"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
+        <button class="btn btn--sm btn--glass" type="button" data-shift="0">Hoy</button>
+      </div>
+      <section class="card"><h2>${fmtDay(fecha)} · ${data.filter(c => !['cancelada'].includes(c.estado)).length} citas</h2>
+        ${data.length ? `<ul class="list" id="citasList">${data.map(citaItem).join('')}</ul>` : '<p class="empty">Sin citas este día.</p>'}</section>`;
+    $$('[data-shift]', main).forEach(b => b.addEventListener('click', () => go('citas', b.dataset.shift === '0' ? ymd() : addDays(fecha, Number(b.dataset.shift)))));
+    $('.datebar input', main).addEventListener('change', e => e.target.value && go('citas', e.target.value));
+    const l = $('#citasList'); if (l) wireCitas(l, data, () => go('citas', fecha));
+    $('#nuevaCita').addEventListener('click', () => nuevaCita(fecha));
+  };
+  const nuevaCita = fecha => {
+    const { el, close } = sheet('Nueva cita', `<form>
+      <div class="grid2"><label class="field"><span>Cliente</span><input name="cliente_nombre" required minlength="2" maxlength="80"></label>
+      <label class="field"><span>WhatsApp</span><input name="cliente_telefono" type="tel" required inputmode="tel" maxlength="20"></label></div>
+      ${chips('tipo_vehiculo', TIPOS, 'carro')}
+      <label class="field"><span>Servicio</span><select name="servicio_id">${servOptions()}</select></label>
+      <div class="grid2"><label class="field"><span>Fecha</span><input name="fecha" type="date" required value="${fecha}"></label>
+      <label class="field"><span>Hora</span><input name="hora" type="time" required step="900" value="10:00"></label></div>
+      <div class="grid2"><label class="field"><span>Vehículo</span><input name="vehiculo" maxlength="80"></label>
+      <label class="field"><span>Asignar a</span><select name="empleado_id">${empOptions('', true)}</select></label></div>
+      <label class="field"><span>Notas</span><textarea name="notas" rows="2" maxlength="500"></textarea></label>
+      <button class="btn btn--block">Guardar cita</button></form>`);
+    $('form', el).addEventListener('submit', async e => {
+      e.preventDefault(); const f = e.target;
+      const tel = f.cliente_telefono.value.replace(/\D/g, '');
+      if (tel.length < 10) { toast('El teléfono debe tener 10 dígitos', 'error'); return; }
+      const { error } = await db.from('citas').insert({
+        origen: 'interno', estado: 'confirmada', cliente_nombre: f.cliente_nombre.value.trim(), cliente_telefono: tel,
+        tipo_vehiculo: f.tipo_vehiculo.value, servicio_id: Number(f.servicio_id.value), fecha: f.fecha.value, hora: f.hora.value,
+        vehiculo: f.vehiculo.value.trim() || null, empleado_id: f.empleado_id.value || null, notas: f.notas.value.trim() || null,
+      });
+      if (error) return fail(error);
+      close(); toast('Cita guardada'); go('citas', f.fecha.value);
+    });
+  };
+
+  // =========================================================
+  // HISTORIAL
+  // =========================================================
+  VIEWS.historial = async (q = {}) => {
+    const hasta = q.hasta || ymd(), desde = q.desde || addDays(hasta, -6);
+    let query = db.from('lavados').select('*').gte('fecha', dayStart(desde)).lt('fecha', dayStart(addDays(hasta, 1))).order('fecha', { ascending: false }).limit(2000);
+    if (q.empleado) query = query.eq('empleado_id', q.empleado);
+    if (q.servicio) query = query.eq('servicio_id', q.servicio);
+    const { data, error } = await query;
+    if (error) throw error;
+    const total = data.reduce((s, l) => s + Number(l.monto), 0);
+    main.innerHTML = `
+      <div class="view-head"><h1>Historial</h1>${S.isAdmin ? '<button class="btn btn--sm btn--glass" type="button" id="csv">Descargar CSV</button>' : ''}</div>
+      <form class="filters" id="hf">
+        <label class="field"><span>Desde</span><input type="date" name="desde" value="${desde}"></label>
+        <label class="field"><span>Hasta</span><input type="date" name="hasta" value="${hasta}"></label>
+        ${S.isAdmin ? `<label class="field"><span>Empleado</span><select name="empleado"><option value="">Todos</option>${S.empleados.map(e => `<option value="${e.id}" ${e.id === q.empleado ? 'selected' : ''}>${esc(e.nombre)}</option>`).join('')}</select></label>` : ''}
+        <label class="field"><span>Servicio</span><select name="servicio"><option value="">Todos</option>${S.servicios.map(s => `<option value="${s.id}" ${s.id === Number(q.servicio) ? 'selected' : ''}>${esc(s.nombre)}</option>`).join('')}</select></label>
+      </form>
+      <section class="card"><h2>${data.length} lavados · ${money(total)}</h2>
+      ${data.length ? `<div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Servicio</th><th>Vehículo</th><th>Lavó</th><th>Pago</th><th class="num">Monto</th>${S.isAdmin ? '<th></th>' : ''}</tr></thead><tbody>
+        ${data.map(l => `<tr data-id="${l.id}"><td>${fmtStamp(l.fecha)}</td><td>${esc(servName(l.servicio_id))}</td>
+          <td>${esc(TIPOS[l.tipo_vehiculo])}${l.placas ? ' · ' + esc(l.placas) : ''}${l.vehiculo ? ' · ' + esc(l.vehiculo) : ''}</td>
+          <td>${esc(empName(l.empleado_id))}</td><td>${PAGOS[l.forma_pago]}</td><td class="num">${money(l.monto)}</td>
+          ${S.isAdmin ? '<td><button class="btn btn--sm btn--danger" type="button" data-del>Borrar</button></td>' : ''}</tr>`).join('')}
+      </tbody></table></div>` : '<p class="empty">Sin lavados en este periodo.</p>'}</section>`;
+    $('#hf').addEventListener('change', e => { const f = e.currentTarget; go('historial', { desde: f.desde.value, hasta: f.hasta.value, empleado: f.empleado?.value, servicio: f.servicio.value }); });
+    main.addEventListener('click', e => {
+      const b = e.target.closest('[data-del]'); if (!b) return;
+      const id = Number(b.closest('tr').dataset.id);
+      confirmTwice(b, async () => { const { error } = await db.from('lavados').delete().eq('id', id); if (error) return fail(error); toast('Lavado borrado'); go('historial', q); });
+    });
+    $('#csv')?.addEventListener('click', () => downloadCsv(`lavados_${desde}_a_${hasta}.csv`, [
+      ['Fecha', 'Servicio', 'Tipo', 'Placas', 'Vehículo', 'Cliente', 'Teléfono', 'Lavó', 'Forma de pago', 'Monto', 'Notas'],
+      ...data.map(l => [fmtStamp(l.fecha), servName(l.servicio_id), TIPOS[l.tipo_vehiculo], l.placas, l.vehiculo, l.cliente_nombre, l.cliente_telefono, empName(l.empleado_id), PAGOS[l.forma_pago], l.monto, l.notas]),
+    ]));
+  };
+
+  // =========================================================
+  // REPORTES (admin)
+  // =========================================================
+  const rango = (preset, d1, d2) => {
+    const hoy = ymd(), [y, m] = hoy.split('-').map(Number);
+    if (preset === 'hoy') return [hoy, hoy];
+    if (preset === '7') return [addDays(hoy, -6), hoy];
+    if (preset === '30') return [addDays(hoy, -29), hoy];
+    if (preset === 'mes') return [`${y}-${String(m).padStart(2, '0')}-01`, hoy];
+    if (preset === 'mesant') { const a = new Date(y, m - 2, 1), b = new Date(y, m - 1, 0); return [ymd(a), ymd(b)]; }
+    return [d1 || addDays(hoy, -6), d2 || hoy];
+  };
+  VIEWS.reportes = async (q = { preset: '7' }) => {
+    const [desde, hasta] = rango(q.preset, q.desde, q.hasta);
+    const [la, ci] = await Promise.all([
+      db.from('lavados').select('fecha,monto,forma_pago,servicio_id,empleado_id,tipo_vehiculo').gte('fecha', dayStart(desde)).lt('fecha', dayStart(addDays(hasta, 1))).limit(20000),
+      db.from('citas').select('origen,estado').gte('fecha', desde).lte('fecha', hasta).limit(20000),
+    ]);
+    if (la.error) throw la.error; if (ci.error) throw ci.error;
+    const L = la.data, total = L.reduce((s, l) => s + Number(l.monto), 0);
+    const group = key => {
+      const m = new Map();
+      L.forEach(l => { const k = key(l); const g = m.get(k) || { n: 0, sum: 0 }; g.n++; g.sum += Number(l.monto); m.set(k, g); });
+      return [...m.entries()].sort((a, b) => b[1].sum - a[1].sum);
+    };
+    // Serie por día (o por mes si el rango es largo)
+    const days = []; for (let d = desde; d <= hasta; d = addDays(d, 1)) days.push(d);
+    const monthly = days.length > 62;
+    const bucket = iso => { const d = ymd(new Date(iso)); return monthly ? d.slice(0, 7) : d; };
+    const keys = monthly ? [...new Set(days.map(d => d.slice(0, 7)))] : days;
+    const perKey = new Map(keys.map(k => [k, { n: 0, sum: 0 }]));
+    L.forEach(l => { const g = perKey.get(bucket(l.fecha)); if (g) { g.n++; g.sum += Number(l.monto); } });
+    const points = keys.map(k => ({ k, ...perKey.get(k),
+      label: monthly ? new Date(k + '-15T12:00:00').toLocaleDateString('es-MX', { month: 'short', year: '2-digit' }) : new Date(k + 'T12:00:00').toLocaleDateString('es-MX', { day: 'numeric', month: 'short' }) }));
+    const web = ci.data.filter(c => c.origen === 'web').length, noVino = ci.data.filter(c => c.estado === 'no_vino').length;
+    const breakdown = (title, rows, name) => {
+      const max = Math.max(1, ...rows.map(([, g]) => g.sum));
+      return `<section class="card"><h2>${title}</h2>${rows.length ? `<div class="table-wrap"><table><thead><tr><th></th><th class="num">Autos</th><th class="num">Ingresos</th><th class="num">%</th><th></th></tr></thead><tbody>
+        ${rows.map(([k, g]) => `<tr><td>${esc(name(k))}</td><td class="num">${g.n}</td><td class="num">${money(g.sum)}</td><td class="num">${total ? Math.round(g.sum / total * 100) : 0}%</td>
+        <td class="bar-cell"><i style="width:${(g.sum / max * 100).toFixed(1)}%"></i></td></tr>`).join('')}</tbody></table></div>` : '<p class="empty">Sin datos.</p>'}</section>`;
+    };
+    const P = { hoy: 'Hoy', 7: '7 días', 30: '30 días', mes: 'Este mes', mesant: 'Mes pasado', custom: 'Fechas' };
+    main.innerHTML = `
+      <div class="view-head"><h1>Reportes</h1><button class="btn btn--sm btn--glass" type="button" id="rcsv">Descargar CSV</button></div>
+      <div class="seg" role="group" aria-label="Periodo" style="margin-bottom:12px;flex-wrap:wrap">${Object.entries(P).map(([k, v]) => `<button type="button" data-p="${k}" aria-pressed="${k === q.preset}">${v}</button>`).join('')}</div>
+      <form class="filters" id="rf" ${q.preset === 'custom' ? '' : 'hidden'}>
+        <label class="field"><span>Desde</span><input type="date" name="desde" value="${desde}"></label>
+        <label class="field"><span>Hasta</span><input type="date" name="hasta" value="${hasta}"></label>
+      </form>
+      <p class="muted" style="margin:0 0 12px">${fmtDay(desde)} – ${fmtDay(hasta)}</p>
+      <div class="tiles">
+        <div class="tile"><small>Ingresos</small><strong>${money(total)}</strong></div>
+        <div class="tile"><small>Autos lavados</small><strong>${L.length}</strong></div>
+        <div class="tile"><small>Ticket promedio</small><strong>${money(L.length ? total / L.length : 0)}</strong></div>
+        <div class="tile"><small>Citas desde la web</small><strong>${web}</strong><em>${noVino} no vinieron</em></div>
+      </div>
+      <section class="card">
+        <div class="view-head" style="margin-bottom:8px"><h2 style="margin:0">Ingresos por ${monthly ? 'mes' : 'día'}</h2>
+          <div class="seg"><button type="button" data-cv="chart" aria-pressed="true">Gráfica</button><button type="button" data-cv="table" aria-pressed="false">Tabla</button></div></div>
+        <div class="chart" id="chart"></div>
+        <div class="table-wrap" id="chartTable" hidden><table><thead><tr><th>${monthly ? 'Mes' : 'Día'}</th><th class="num">Autos</th><th class="num">Ingresos</th></tr></thead>
+          <tbody>${points.map(p => `<tr><td>${esc(p.label)}</td><td class="num">${p.n}</td><td class="num">${money(p.sum)}</td></tr>`).join('')}</tbody></table></div>
+      </section>
+      ${breakdown('Por servicio', group(l => l.servicio_id), servName)}
+      ${breakdown('Por empleado', group(l => l.empleado_id), empName)}
+      ${breakdown('Por forma de pago', group(l => l.forma_pago), k => PAGOS[k])}
+      ${breakdown('Por tipo de vehículo', group(l => l.tipo_vehiculo), k => TIPOS[k])}`;
+    $$('[data-p]', main).forEach(b => b.addEventListener('click', () => go('reportes', { preset: b.dataset.p, desde, hasta })));
+    $('#rf').addEventListener('change', e => go('reportes', { preset: 'custom', desde: e.currentTarget.desde.value, hasta: e.currentTarget.hasta.value }));
+    $$('[data-cv]', main).forEach(b => b.addEventListener('click', () => {
+      $$('[data-cv]', main).forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+      $('#chart').hidden = b.dataset.cv !== 'chart'; $('#chartTable').hidden = b.dataset.cv !== 'table';
+    }));
+    $('#rcsv').addEventListener('click', () => downloadCsv(`reporte_${desde}_a_${hasta}.csv`, [
+      [monthly ? 'Mes' : 'Día', 'Autos', 'Ingresos'], ...points.map(p => [p.k, p.n, p.sum]),
+    ]));
+    drawBars($('#chart'), points);
+  };
+
+  // Gráfica de barras: una serie (dorado), barras delgadas con punta redondeada,
+  // cuadrícula discreta, detalle al pasar el dedo o el mouse.
+  function drawBars(el, points) {
+    const W = Math.max(280, el.clientWidth), H = 220, pl = 44, pb = 24, pt = 10;
+    const max = Math.max(...points.map(p => p.sum), 0);
+    const step = (() => { const raw = (max || 100) / 4, p = 10 ** Math.floor(Math.log10(raw)); return Math.ceil(raw / p) * p; })();
+    const top = step * 4, iw = W - pl, ih = H - pb - pt, n = points.length;
+    const slot = iw / n, bw = Math.max(2, Math.min(28, slot - 2));
+    const y = v => pt + ih - (v / top) * ih;
+    const every = Math.ceil(n / Math.max(2, Math.floor(iw / 56)));
+    let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Ingresos por periodo"><g class="grid">`;
+    for (let i = 0; i <= 4; i++) svg += `<line x1="${pl}" x2="${W}" y1="${y(step * i)}" y2="${y(step * i)}"/>`;
+    svg += '</g><g class="axis">';
+    for (let i = 0; i <= 4; i++) svg += `<text x="${pl - 6}" y="${y(step * i) + 3}" text-anchor="end">${moneyShort(step * i)}</text>`;
+    points.forEach((p, i) => { if (i % every === 0) svg += `<text x="${pl + slot * i + slot / 2}" y="${H - 6}" text-anchor="middle">${esc(p.label)}</text>`; });
+    svg += '</g>';
+    points.forEach((p, i) => {
+      const x = pl + slot * i + (slot - bw) / 2, h = Math.max(0, ih - (y(p.sum) - pt)), yy = pt + ih - h, r = Math.min(4, bw / 2, h);
+      svg += `<rect class="hit" x="${pl + slot * i}" y="${pt}" width="${slot}" height="${ih}" data-i="${i}"/>`;
+      if (h > 0) svg += `<path class="bar" data-b="${i}" d="M${x},${yy + h} V${yy + r} Q${x},${yy} ${x + r},${yy} H${x + bw - r} Q${x + bw},${yy} ${x + bw},${yy + r} V${yy + h} Z"/>`;
+    });
+    svg += '</svg><div class="chart__tip"></div>';
+    el.innerHTML = svg;
+    const tip = $('.chart__tip', el);
+    const showTip = i => {
+      const p = points[i]; if (!p) return;
+      $$('.bar', el).forEach(b => b.classList.toggle('is-hover', b.dataset.b === String(i)));
+      tip.innerHTML = `${esc(p.label)} · ${money(p.sum)} · ${p.n} autos`;
+      const rect = el.getBoundingClientRect(), s = rect.width / W;
+      tip.style.left = Math.min(rect.width - 70, Math.max(70, (pl + slot * i + slot / 2) * s)) + 'px';
+      tip.style.top = (y(p.sum) * s) + 'px'; tip.classList.add('is-on');
+    };
+    $$('.hit', el).forEach(h => {
+      h.addEventListener('pointerenter', () => showTip(Number(h.dataset.i)));
+      h.addEventListener('pointerdown', () => showTip(Number(h.dataset.i)));
+    });
+    el.addEventListener('pointerleave', () => { tip.classList.remove('is-on'); $$('.bar', el).forEach(b => b.classList.remove('is-hover')); });
+  }
+
+  // =========================================================
+  // EMPLEADOS (admin)
+  // =========================================================
+  VIEWS.empleados = async () => {
+    await loadCatalogs();
+    const { data: pend, error } = await db.rpc('cuentas_pendientes');
+    if (error) throw error;
+    main.innerHTML = `
+      <div class="view-head"><h1>Empleados</h1><button class="btn btn--sm" type="button" id="nuevoEmp">+ Nuevo</button></div>
+      ${pend.length ? `<section class="card"><h2>Cuentas por aprobar</h2><p class="muted" style="margin-top:-6px">Personas que crearon su acceso en el sistema.</p><ul class="list">${pend.map(p => `
+        <li class="item" style="grid-template-columns:1fr auto"><div class="item__main"><strong>${esc(p.email)}</strong><small>${fmtStamp(p.creada)}</small></div>
+        <button class="btn btn--sm" type="button" data-aprobar="${p.user_id}" data-email="${esc(p.email)}">Dar acceso</button></li>`).join('')}</ul></section>` : ''}
+      <section class="card"><h2>Equipo</h2>${S.empleados.length ? `<ul class="list">${S.empleados.map(e => `
+        <li class="item" style="grid-template-columns:1fr auto${e.activo ? '' : ';opacity:.5'}"><div class="item__main"><strong>${esc(e.nombre)}</strong>
+          <small>${e.rol === 'admin' ? 'Administrador' : 'Empleado'} · ${e.user_id ? 'con acceso' : 'sin acceso al sistema'}${e.telefono ? ' · ' + esc(e.telefono) : ''}${e.activo ? '' : ' · inactivo'}</small></div>
+          <button class="btn btn--sm btn--glass" type="button" data-edit="${e.id}">Editar</button></li>`).join('')}</ul>` : '<p class="empty">Aún no hay empleados.</p>'}</section>`;
+    $('#nuevoEmp').addEventListener('click', () => empForm(null, pend));
+    $$('[data-edit]', main).forEach(b => b.addEventListener('click', () => empForm(S.empleados.find(e => e.id === b.dataset.edit), pend)));
+    $$('[data-aprobar]', main).forEach(b => b.addEventListener('click', () => empForm(null, pend, b.dataset.aprobar, b.dataset.email)));
+  };
+  const empForm = (emp, pend, linkId = '', email = '') => {
+    const accounts = pend.map(p => `<option value="${p.user_id}" ${p.user_id === linkId ? 'selected' : ''}>${esc(p.email)}</option>`).join('');
+    const { el, close } = sheet(emp ? 'Editar empleado' : 'Nuevo empleado', `<form>
+      <label class="field"><span>Nombre</span><input name="nombre" required minlength="2" maxlength="80" value="${esc(emp?.nombre || (email ? email.split('@')[0] : ''))}"></label>
+      <label class="field"><span>Teléfono</span><input name="telefono" type="tel" maxlength="20" value="${esc(emp?.telefono || '')}"></label>
+      <label class="field"><span>Rol</span></label>${chips('rol', { empleado: 'Empleado', admin: 'Administrador' }, emp?.rol || 'empleado')}
+      <label class="field"><span>Acceso al sistema</span><select name="user_id">
+        ${emp?.user_id ? '<option value="__keep" selected>Mantener su cuenta actual</option><option value="">Quitar acceso</option>' : '<option value="">Sin acceso (solo aparece en reportes)</option>'}
+        ${accounts}</select></label>
+      ${emp ? chips('activo', { true: 'Activo', false: 'Inactivo' }, String(emp.activo)) : ''}
+      <button class="btn btn--block">Guardar</button></form>`);
+    $('form', el).addEventListener('submit', async e => {
+      e.preventDefault(); const f = e.target;
+      const row = { nombre: f.nombre.value.trim(), telefono: f.telefono.value.trim() || null, rol: f.rol.value };
+      if (f.user_id.value !== '__keep') row.user_id = f.user_id.value || null;
+      if (emp) row.activo = f.activo.value === 'true';
+      if (emp && emp.id === S.me.id && (row.rol !== 'admin' || row.activo === false || row.user_id === null)) {
+        toast('No puedes quitarte tu propio acceso de administrador', 'error'); return;
+      }
+      const { error } = emp ? await db.from('empleados').update(row).eq('id', emp.id) : await db.from('empleados').insert(row);
+      if (error) return fail(error);
+      close(); toast('Guardado'); go('empleados');
+    });
+  };
+
+  // =========================================================
+  // HORARIOS (todos ven; admin edita)
+  // =========================================================
+  VIEWS.horarios = async () => {
+    await loadCatalogs();
+    const { data, error } = await db.from('horarios').select('*');
+    if (error) throw error;
+    const emps = S.empleados.filter(e => e.activo);
+    const cell = (e, d) => {
+      const h = data.find(x => x.empleado_id === e.id && x.dia_semana === d);
+      const txt = h ? `${fmtTime(h.hora_inicio)}<br>${fmtTime(h.hora_fin)}` : 'Descanso';
+      return `<div class="week__day ${h ? '' : 'is-off'}"><b>${DIAS_C[d]}</b>${S.isAdmin ? `<button type="button" data-h="${e.id}:${d}">${txt}</button>` : `<span>${txt}</span>`}</div>`;
+    };
+    main.innerHTML = `
+      <div class="view-head"><h1>Horarios</h1>${S.isAdmin ? '<span class="muted">Toca un día para cambiarlo</span>' : ''}</div>
+      ${emps.length ? emps.map(e => `<section class="card"><h2>${esc(e.nombre)}${e.id === S.me.id ? ' (tú)' : ''}</h2>
+        <div class="week">${[1, 2, 3, 4, 5, 6, 0].map(d => cell(e, d)).join('')}</div></section>`).join('') : '<p class="empty">Aún no hay empleados.</p>'}`;
+    $$('[data-h]', main).forEach(b => b.addEventListener('click', () => {
+      const [eid, d] = b.dataset.h.split(':'); const dia = Number(d);
+      const h = data.find(x => x.empleado_id === eid && x.dia_semana === dia);
+      const { el, close } = sheet(`${empName(eid)} · ${DIAS[dia]}`, `<form>
+        ${chips('trabaja', { si: 'Trabaja', no: 'Descansa' }, h ? 'si' : 'no')}
+        <div class="grid2"><label class="field"><span>Entrada</span><input name="ini" type="time" value="${h?.hora_inicio?.slice(0, 5) || '09:00'}"></label>
+        <label class="field"><span>Salida</span><input name="fin" type="time" value="${h?.hora_fin?.slice(0, 5) || '18:00'}"></label></div>
+        <label class="check" style="display:flex;gap:.5rem;margin-bottom:14px"><input type="checkbox" name="todos"> <span class="muted">Aplicar igual de lunes a sábado</span></label>
+        <button class="btn btn--block">Guardar</button></form>`);
+      $('form', el).addEventListener('submit', async e => {
+        e.preventDefault(); const f = e.target;
+        const dias = f.todos.checked ? [1, 2, 3, 4, 5, 6] : [dia];
+        let error;
+        if (f.trabaja.value === 'si') {
+          if (f.fin.value <= f.ini.value) { toast('La salida debe ser después de la entrada', 'error'); return; }
+          ({ error } = await db.from('horarios').upsert(dias.map(dd => ({ empleado_id: eid, dia_semana: dd, hora_inicio: f.ini.value, hora_fin: f.fin.value })), { onConflict: 'empleado_id,dia_semana' }));
+        } else {
+          ({ error } = await db.from('horarios').delete().eq('empleado_id', eid).in('dia_semana', dias));
+        }
+        if (error) return fail(error);
+        close(); toast('Horario guardado'); go('horarios');
+      });
+    }));
+  };
+
+  // =========================================================
+  // AJUSTES (admin): horario de citas y servicios
+  // =========================================================
+  VIEWS.ajustes = async () => {
+    await loadCatalogs();
+    const { data: a, error } = await db.from('ajustes').select('*').eq('id', 1).single();
+    if (error) throw error;
+    main.innerHTML = `
+      <div class="view-head"><h1>Ajustes</h1></div>
+      <form class="card" id="af"><h2>Citas en línea</h2>
+        <div class="grid2"><label class="field"><span>Abre</span><input type="time" name="hora_apertura" value="${a.hora_apertura.slice(0, 5)}"></label>
+        <label class="field"><span>Cierra</span><input type="time" name="hora_cierre" value="${a.hora_cierre.slice(0, 5)}"></label></div>
+        <div class="grid2"><label class="field"><span>Autos por hora</span><input type="number" name="capacidad_hora" min="1" max="20" value="${a.capacidad_hora}"></label>
+        <label class="field"><span>Días de anticipación</span><input type="number" name="dias_anticipacion" min="1" max="90" value="${a.dias_anticipacion}"></label></div>
+        <label class="field"><span>Días que se reciben citas</span></label>
+        <div class="chips" id="dias">${[1, 2, 3, 4, 5, 6, 0].map(d => `<button type="button" class="chip" data-d="${d}" aria-pressed="${a.dias_abierto.includes(d)}">${DIAS_C[d]}</button>`).join('')}</div>
+        <button class="btn btn--block">Guardar ajustes</button></form>
+      <section class="card"><div class="view-head" style="margin-bottom:8px"><h2 style="margin:0">Servicios y precios</h2><button class="btn btn--sm" type="button" id="nuevoServ">+ Servicio</button></div>
+        <p class="muted" style="margin-top:0">El precio es interno: se usa para llenar el cobro al registrar un lavado. En la página no se muestra.</p>
+        <div class="table-wrap"><table><thead><tr><th>Servicio</th><th class="num">Precio</th><th class="num">Min</th><th>Activo</th><th></th></tr></thead><tbody>
+        ${S.servicios.map(s => `<tr data-s="${s.id}"><td style="white-space:normal;min-width:180px">${esc(s.nombre)}</td>
+          <td class="num"><input aria-label="Precio" type="number" min="0" step="1" value="${s.precio_base ?? ''}" style="width:84px" data-f="precio_base"></td>
+          <td class="num"><input aria-label="Minutos" type="number" min="5" step="5" value="${s.duracion_min}" style="width:64px" data-f="duracion_min"></td>
+          <td><input aria-label="Activo" type="checkbox" ${s.activo ? 'checked' : ''} data-f="activo"></td>
+          <td><button class="btn btn--sm btn--glass" type="button" data-save>Guardar</button></td></tr>`).join('')}</tbody></table></div></section>`;
+    $$('#af input[type=time], #af input[type=number], .table-wrap input:not([type=checkbox])').forEach(i => Object.assign(i.style, { minHeight: '40px', padding: '.4em .6em', borderRadius: '10px', font: 'inherit', color: 'var(--text)', background: '#111113', border: '1px solid var(--hairline)' }));
+    $('#dias').addEventListener('click', e => { const b = e.target.closest('.chip'); if (b) b.setAttribute('aria-pressed', String(b.getAttribute('aria-pressed') !== 'true')); });
+    $('#af').addEventListener('submit', async e => {
+      e.preventDefault(); const f = e.target;
+      const dias = $$('#dias .chip').filter(b => b.getAttribute('aria-pressed') === 'true').map(b => Number(b.dataset.d));
+      if (f.hora_cierre.value <= f.hora_apertura.value) { toast('La hora de cierre debe ser después de la apertura', 'error'); return; }
+      const { error } = await db.from('ajustes').update({
+        hora_apertura: f.hora_apertura.value, hora_cierre: f.hora_cierre.value, capacidad_hora: Number(f.capacidad_hora.value),
+        dias_anticipacion: Number(f.dias_anticipacion.value), dias_abierto: dias, actualizado: new Date().toISOString(),
+      }).eq('id', 1);
+      if (error) return fail(error); toast('Ajustes guardados');
+    });
+    main.addEventListener('click', async e => {
+      const b = e.target.closest('[data-save]'); if (!b) return;
+      const tr = b.closest('tr'), id = Number(tr.dataset.s), v = f => $(`[data-f=${f}]`, tr);
+      const { error } = await db.from('servicios').update({
+        precio_base: v('precio_base').value === '' ? null : Number(v('precio_base').value),
+        duracion_min: Number(v('duracion_min').value), activo: v('activo').checked,
+      }).eq('id', id);
+      if (error) return fail(error); toast('Servicio guardado'); loadCatalogs();
+    });
+    $('#nuevoServ').addEventListener('click', () => {
+      const { el, close } = sheet('Nuevo servicio', `<form><label class="field"><span>Nombre</span><input name="nombre" required minlength="2" maxlength="80"></label>
+        <div class="grid2"><label class="field"><span>Precio</span><input name="precio" type="number" min="0"></label><label class="field"><span>Minutos</span><input name="min" type="number" min="5" value="30"></label></div>
+        <button class="btn btn--block">Agregar</button></form>`);
+      $('form', el).addEventListener('submit', async e => {
+        e.preventDefault(); const f = e.target;
+        const { error } = await db.from('servicios').insert({ nombre: f.nombre.value.trim(), precio_base: f.precio.value === '' ? null : Number(f.precio.value), duracion_min: Number(f.min.value) || 30, orden: 200 });
+        if (error) return fail(error); close(); toast('Servicio agregado'); go('ajustes');
+      });
+    });
+  };
+
+  // Volver a dibujar la gráfica si cambia el tamaño de pantalla
+  let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { if (S.view === 'reportes') go('reportes', S.arg); }, 400); });
+
+  boot();
+})();

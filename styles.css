@@ -726,6 +726,55 @@ html.is-intro, html.is-intro body { overflow: hidden; }
 a.svc__fine { position: relative; z-index: 2; text-decoration: underline; text-underline-offset: 3px; }
 .note--media { margin: 1.2rem 0 0; text-align: right; font-size: .75rem; }
 
+/* ===== Agendar cita ===== */
+.booking { max-width: 640px; margin-inline: auto; }
+.booking__offline, .booking__done { display: none; }
+.booking.is-offline .booking__offline { display: block; }
+.booking.is-offline .booking__form { display: none; }
+.booking.is-done .booking__form { display: none; }
+.booking.is-done .booking__done { display: block; text-align: center; }
+.booking__done h2 { font-size: clamp(1.6rem, 5vw, 2.2rem); }
+.booking__done-when { font-family: var(--display); font-stretch: var(--wide); font-weight: 800; color: var(--accent-soft); text-transform: uppercase; }
+.booking__step { border: 0; margin: 0 0 28px; padding: 0; min-width: 0; }
+.booking__step legend { display: flex; align-items: center; gap: .7rem; margin-bottom: 14px; padding: 0;
+  font-family: var(--display); font-stretch: var(--wide); font-weight: 800; font-size: 1.05rem; text-transform: uppercase; }
+.booking__step legend span { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%;
+  background: var(--accent); color: var(--on-accent); font-size: .8rem; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.chip {
+  min-height: 44px; padding: .5em 1em; border-radius: 12px; cursor: pointer;
+  font: inherit; font-size: .9rem; font-weight: 600; color: var(--text);
+  background: rgba(255, 255, 255, .04); border: 1px solid var(--hairline);
+  transition: background-color .2s, border-color .2s, color .2s, transform .1s ease-out;
+}
+.chip:active { transform: scale(.96); }
+.chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.chip:disabled { opacity: .35; cursor: not-allowed; text-decoration: line-through; }
+.booking__days { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 8px; margin-bottom: 12px; scroll-snap-type: x mandatory; scrollbar-width: thin; }
+.chip--day { flex: none; display: grid; justify-items: center; min-width: 68px; padding: .55em .6em; scroll-snap-align: start; line-height: 1.15; }
+.chip--day strong { font-family: var(--display); font-stretch: var(--wide); font-size: 1.4rem; }
+.chip--day small { font-size: .66rem; letter-spacing: .08em; text-transform: uppercase; opacity: .8; }
+.booking__hours { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px; }
+.booking__loading { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: .9rem; }
+.field { display: grid; gap: 6px; margin-bottom: 14px; }
+.field > span { font-size: .78rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.field small { text-transform: none; letter-spacing: 0; font-weight: 500; }
+.field input, .field select, .field textarea {
+  width: 100%; min-height: 48px; padding: .7em .9em; border-radius: 12px;
+  font: inherit; font-size: 1rem; color: var(--text);
+  background: #121215; border: 1px solid var(--hairline);
+  transition: border-color .2s, box-shadow .2s;
+}
+.field textarea { min-height: 72px; resize: vertical; }
+.field input:focus, .field select:focus, .field textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(245, 184, 24, .2); }
+.field--hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
+.check { display: flex; gap: .6rem; align-items: flex-start; font-size: .9rem; color: var(--muted); }
+.check input { width: 20px; height: 20px; margin-top: 2px; accent-color: var(--accent); }
+.check a { color: var(--accent-soft); }
+.booking__msg { min-height: 1.4em; margin: 0 0 10px; font-weight: 600; }
+.booking__msg[data-kind="error"] { color: #ff8a80; }
+.booking__submit { min-height: 54px; font-size: .9rem; }
+
 /* ===== WhatsApp flotante ===== */
 .wa-float {
   position: fixed; right: 20px; bottom: max(20px, env(safe-area-inset-bottom)); z-index: 60;

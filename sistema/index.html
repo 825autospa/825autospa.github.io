@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#09090a">
+  <meta name="robots" content="noindex, nofollow">
+  <link rel="icon" type="image/png" href="../img/marca/favicon-64.png">
+  <link rel="apple-touch-icon" href="../img/marca/apple-touch-icon.png">
+  <link rel="manifest" href="manifest.json">
+  <title>Sistema | 825AutoSpa</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&display=swap">
+  <link rel="stylesheet" href="app.css?v=26">
+</head>
+<body>
+
+  <!-- ===== Acceso ===== -->
+  <section class="auth" id="auth" hidden>
+    <div class="auth__card">
+      <img class="auth__logo" src="../img/marca/logo-825-400.png" width="211" height="200" alt="825 AutoSpa">
+      <h1>Sistema 825</h1>
+      <p class="muted">Acceso para el personal</p>
+
+      <form class="auth__form" id="loginForm" data-mode="login">
+        <label class="field"><span>Correo</span><input name="email" type="email" required autocomplete="username"></label>
+        <label class="field" data-only="login signup"><span>Contraseña</span><input name="password" type="password" minlength="8" autocomplete="current-password"></label>
+        <p class="form-msg" role="status" aria-live="polite"></p>
+        <button class="btn btn--block" type="submit" data-label-login="Entrar" data-label-signup="Crear cuenta" data-label-reset="Enviar enlace">Entrar</button>
+      </form>
+      <div class="auth__links">
+        <button type="button" class="link" data-mode="signup">Crear cuenta</button>
+        <button type="button" class="link" data-mode="reset">Olvidé mi contraseña</button>
+        <button type="button" class="link" data-mode="login" hidden>Ya tengo cuenta</button>
+      </div>
+      <a class="auth__back" href="../">← Volver a la página</a>
+    </div>
+  </section>
+
+  <!-- ===== Cuenta sin aprobar ===== -->
+  <section class="auth" id="pending" hidden>
+    <div class="auth__card">
+      <img class="auth__logo" src="../img/marca/logo-825-400.png" width="211" height="200" alt="">
+      <h1>Cuenta en revisión</h1>
+      <p class="muted">Tu cuenta <strong class="pending-email"></strong> ya está creada. Pídele al administrador que te dé acceso desde <em>Empleados → Cuentas por aprobar</em>.</p>
+      <button class="btn btn--glass btn--block" type="button" data-action="logout">Salir</button>
+    </div>
+  </section>
+
+  <!-- ===== Aplicación ===== -->
+  <div class="app" id="app" hidden>
+    <header class="topbar">
+      <img src="../img/marca/logo-825-120.png" width="127" height="120" alt="825 AutoSpa" class="topbar__logo">
+      <div class="topbar__who"><strong class="me-name"></strong><small class="me-role"></small></div>
+      <button class="icon-btn" type="button" data-action="logout" aria-label="Salir">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l5-5-5-5M15 12H3"/></svg>
+      </button>
+    </header>
+
+    <nav class="tabs" aria-label="Secciones">
+      <button type="button" data-view="hoy" class="is-active"><svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg><span>Hoy</span></button>
+      <button type="button" data-view="registrar"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span>Registrar</span></button>
+      <button type="button" data-view="citas"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg><span>Citas</span></button>
+      <button type="button" data-view="historial"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span>Historial</span></button>
+      <button type="button" data-view="reportes" data-admin><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span>Reportes</span></button>
+      <button type="button" data-view="empleados" data-admin><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M21.5 20a6.5 6.5 0 0 0-4-6"/></svg><span>Empleados</span></button>
+      <button type="button" data-view="horarios"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span>Horarios</span></button>
+      <button type="button" data-view="ajustes" data-admin><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span>Ajustes</span></button>
+    </nav>
+
+    <main class="main" id="main" tabindex="-1">
+      <!-- Cada sección la dibuja app.js -->
+    </main>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <!-- Sin base de datos todavía -->
+  <section class="auth" id="offline" hidden>
+    <div class="auth__card">
+      <img class="auth__logo" src="../img/marca/logo-825-400.png" width="211" height="200" alt="">
+      <h1>Sistema en preparación</h1>
+      <p class="muted">Falta conectar la base de datos (Supabase) en <code>js/config.js</code>.</p>
+      <a class="btn btn--glass btn--block" href="../">Volver a la página</a>
+    </div>
+  </section>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+  <script src="../js/config.js?v=26"></script>
+  <script src="app.js?v=26"></script>
+</body>
+</html>
