@@ -775,6 +775,22 @@ a.svc__fine { position: relative; z-index: 2; text-decoration: underline; text-u
 .booking__msg[data-kind="error"] { color: #ff8a80; }
 .booking__submit { min-height: 54px; font-size: .9rem; }
 
+/* ===== Página del QR: recordatorio y opiniones ===== */
+.cliente { display: grid; gap: 22px; max-width: 640px; margin-inline: auto; }
+.cliente__box[hidden] { display: none; }
+.cliente__title { font-size: clamp(1.4rem, 4.4vw, 1.9rem); margin: 0 0 20px; }
+.cliente__done { text-align: center; }
+.cliente__done .cliente__title { margin-bottom: 10px; }
+.cliente__when { font-family: var(--display); font-stretch: var(--wide); font-weight: 800; color: var(--accent-soft); text-transform: uppercase; margin-bottom: 18px; }
+.cliente__google { margin-top: 14px; }
+.stars { display: flex; flex-direction: row-reverse; justify-content: center; gap: 4px; }
+.stars input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.stars label { font-size: 2.6rem; line-height: 1; padding: 4px; cursor: pointer; color: rgba(255, 255, 255, .18); transition: color .15s, transform .1s ease-out; }
+.stars label:active { transform: scale(.9); }
+.stars input:checked ~ label, .stars label:hover, .stars label:hover ~ label { color: var(--accent); }
+.stars input:focus-visible + label { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 8px; }
+.stars__txt { text-align: center; color: var(--muted); font-size: .85rem; margin: 4px 0 18px; min-height: 1.3em; }
+
 /* ===== WhatsApp flotante ===== */
 .wa-float {
   position: fixed; right: 20px; bottom: max(20px, env(safe-area-inset-bottom)); z-index: 60;

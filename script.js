@@ -47,9 +47,9 @@ tabs.forEach(tab => tab.addEventListener('click', () => {
 // Formato: [apertura, cierre] en horas (24h). Domingo = 0.
 // Si cambias el horario, cámbialo también en la tabla de ubicacion.html.
 const HORARIO = {
-  0: [9, 18],
-  1: [9, 18], 2: [9, 18], 3: [9, 18], 4: [9, 18], 5: [9, 18],
-  6: [9, 18],
+  0: [8, 15],
+  1: [8, 18], 2: [8, 18], 3: [8, 18], 4: [8, 18], 5: [8, 18],
+  6: [8, 18],
 };
 const now = new Date();
 const status = document.getElementById('openStatus');

@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <link rel="icon" type="image/png" href="img/marca/favicon-64.png">
+  <title>Lona QR | 825AutoSpa</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&display=swap">
+  <style>
+    /* Lona proporción 2:3. Todo se mide en "u" (1u = 1 % del ancho),
+       así el mismo diseño sirve para 40×60, 60×90 o 100×150 cm. */
+    :root { --bg: #09090a; --text: #f6efe0; --muted: #b9b09d; --accent: #f5b818; --display: 'Archivo', system-ui, sans-serif; }
+    * { box-sizing: border-box; margin: 0; }
+    html, body { background: #2a2a2e; color: var(--text); font-family: var(--display); }
+    body { display: grid; justify-items: center; gap: 16px; padding: 16px; }
+
+    .tools { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; align-items: center; max-width: 900px; }
+    .tools button, .tools a { font: 700 14px/1 var(--display); padding: 12px 16px; border-radius: 10px; border: 1px solid #555; background: #1b1b1e; color: #fff; cursor: pointer; text-decoration: none; }
+    .tools .main { background: var(--accent); border-color: var(--accent); color: #0b0b0c; }
+    .tools [aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+    .tools p { width: 100%; text-align: center; color: #bbb; font-size: 13px; line-height: 1.4; }
+
+    .lona {
+      --u: min(calc((100vh - 190px) / 150), calc((100vw - 32px) / 100));
+      width: calc(100 * var(--u)); height: calc(150 * var(--u));
+      background: radial-gradient(120% 60% at 50% 0%, #1d1a12 0%, var(--bg) 60%) var(--bg);
+      display: grid; grid-template-rows: auto auto 1fr auto auto; justify-items: center; text-align: center;
+      padding: calc(6 * var(--u)) calc(6 * var(--u)) 0; overflow: hidden; position: relative;
+      box-shadow: 0 20px 60px rgba(0, 0, 0, .5);
+      -webkit-print-color-adjust: exact; print-color-adjust: exact;
+    }
+    .lona__logo { width: calc(24 * var(--u)); height: auto; }
+    .lona h1 { margin-top: calc(3 * var(--u)); font-stretch: 75%; font-weight: 900; text-transform: uppercase; line-height: .95; font-size: calc(7.4 * var(--u)); letter-spacing: -.01em; }
+    .lona h1 em { display: block; font-style: normal; color: var(--accent); }
+    .lona__qr { align-self: center; display: grid; justify-items: center; gap: calc(1.6 * var(--u)); }
+    .lona__code { width: calc(44 * var(--u)); height: calc(44 * var(--u)); padding: calc(3 * var(--u)); background: #fff; border-radius: calc(3 * var(--u)); border: calc(.8 * var(--u)) solid var(--accent); }
+    .lona__code svg { display: block; width: 100%; height: 100%; }
+    .lona__scan { font-stretch: 110%; font-weight: 800; text-transform: uppercase; letter-spacing: .08em; font-size: calc(2.8 * var(--u)); color: var(--accent); }
+    .lona__perks { align-items: start; display: grid; grid-template-columns: repeat(3, 1fr); gap: calc(2.5 * var(--u)); width: 100%; margin-bottom: calc(5 * var(--u)); }
+    .lona__perks div { display: grid; justify-items: center; gap: calc(1.2 * var(--u)); font-weight: 700; line-height: 1.15; font-size: calc(2.9 * var(--u)); }
+    .lona__perks svg { width: calc(8 * var(--u)); height: calc(8 * var(--u)); fill: none; stroke: var(--accent); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    .lona__perks strong { display: block; color: var(--accent); font-weight: 900; text-transform: uppercase; font-stretch: 85%; font-size: 1.15em; }
+    .lona__band { width: calc(100% + 12 * var(--u)); background: var(--accent); color: #0b0b0c; padding: calc(3 * var(--u)) calc(5 * var(--u)) calc(3.4 * var(--u));
+      display: grid; gap: calc(1 * var(--u)); font-weight: 800; }
+    .lona__hours { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 calc(5 * var(--u)); font-stretch: 85%; text-transform: uppercase; font-size: calc(3.6 * var(--u)); line-height: 1.1; font-weight: 900; }
+    .lona__contact { font-size: calc(2.6 * var(--u)); display: flex; flex-wrap: wrap; justify-content: center; gap: 0 calc(3 * var(--u)); }
+
+    @page { size: 60cm 90cm; margin: 0; }
+    @media print {
+      html, body { background: var(--bg); padding: 0; display: block; }
+      .tools { display: none; }
+      .lona { --u: var(--print-u, .6cm); box-shadow: none; page-break-after: avoid; }
+    }
+  </style>
+  <style id="pageSize"></style>
+</head>
+<body>
+  <div class="tools">
+    <span style="color:#bbb;font-size:13px">Tamaño:</span>
+    <button type="button" data-size="40" aria-pressed="false">40 × 60 cm</button>
+    <button type="button" data-size="60" aria-pressed="true">60 × 90 cm</button>
+    <button type="button" data-size="100" aria-pressed="false">100 × 150 cm</button>
+    <button type="button" class="main" id="print">Guardar PDF para imprenta</button>
+    <a id="svg" download="825autospa-qr-lona.svg" href="#">QR solo (SVG)</a>
+    <a id="png" download="825autospa-qr-lona.png" href="#">QR solo (PNG)</a>
+    <p>Para el PDF: en la ventana de imprimir elige <b>Guardar como PDF</b>, márgenes <b>Ninguno</b> y activa <b>Gráficos de fondo</b>.
+      El QR abre <b id="qrUrl"></b> — esa página debe estar publicada antes de imprimir.</p>
+  </div>
+
+  <main class="lona" aria-label="Diseño de lona">
+    <img class="lona__logo" src="img/marca/logo-825.png" width="936" height="887" alt="825 AutoSpa">
+    <h1>¿Ya toca lavar tu auto?<em>Nosotros te avisamos</em></h1>
+    <div class="lona__qr">
+      <div class="lona__code" role="img" aria-label="Código QR"></div>
+      <p class="lona__scan">Escanea con la cámara de tu celular</p>
+    </div>
+    <div class="lona__perks">
+      <div><svg viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0"/></svg><span><strong>Recordatorio</strong>de tu lavado por WhatsApp</span></div>
+      <div><svg viewBox="0 0 24 24"><path d="M12 3l2.6 5.6 6.1.6-4.6 4.1 1.3 6-5.4-3.1-5.4 3.1 1.3-6L3.3 9.2l6.1-.6z"/></svg><span><strong>Califica</strong>tu servicio</span></div>
+      <div><svg viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/><path d="M8 11h8M8 14h5"/></svg><span><strong>Sugerencias</strong>y comentarios</span></div>
+    </div>
+    <div class="lona__band">
+      <p class="lona__hours"><span>Lun a sáb 8:00 – 18:00</span><span>Dom 8:00 – 15:00</span></p>
+      <p class="lona__contact"><span>WhatsApp 221 568 9753</span><span>@825autospa</span><span>Av. Cholula #19, Sanctorum</span></p>
+    </div>
+  </main>
+
+  <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
+  <script>
+    // Dirección a la que lleva el QR (la página de recordatorio y opiniones)
+    const QR_URL = 'https://825autospa.github.io/cliente.html';
+    document.getElementById('qrUrl').textContent = QR_URL;
+
+    const qr = qrcode(0, 'Q');
+    qr.addData(QR_URL); qr.make();
+    const svg = qr.createSvgTag({ cellSize: 10, margin: 0, scalable: true }).replace('<svg ', '<svg shape-rendering="crispEdges" ');
+    document.querySelector('.lona__code').innerHTML = svg;
+
+    // QR suelto, con margen blanco, por si la imprenta arma su propio diseño
+    const svgFile = qr.createSvgTag({ cellSize: 10, margin: 40, scalable: true }).replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" shape-rendering="crispEdges" ');
+    document.getElementById('svg').href = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svgFile);
+    const n = qr.getModuleCount(), cell = 60, m = 4 * cell, size = n * cell + 2 * m;
+    const c = document.createElement('canvas'); c.width = c.height = size;
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, size, size); g.fillStyle = '#09090a';
+    for (let r = 0; r < n; r++) for (let k = 0; k < n; k++) if (qr.isDark(r, k)) g.fillRect(m + k * cell, m + r * cell, cell, cell);
+    document.getElementById('png').href = c.toDataURL('image/png');
+
+    // Tamaño de impresión
+    const setSize = w => {
+      document.getElementById('pageSize').textContent =
+        `@page { size: ${w}cm ${w * 1.5}cm; margin: 0; } @media print { .lona { --print-u: ${w / 100}cm; } }`;
+      document.querySelectorAll('[data-size]').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.size === w)));
+    };
+    document.querySelectorAll('[data-size]').forEach(b => b.addEventListener('click', () => setSize(+b.dataset.size)));
+    setSize(+(new URLSearchParams(location.search).get('cm') || 60));
+    document.getElementById('print').addEventListener('click', () => print());
+  </script>
+</body>
+</html>

@@ -29,6 +29,11 @@
   const ESTADOS = { pendiente: 'Pendiente', confirmada: 'Confirmada', atendida: 'Atendida', cancelada: 'Cancelada', no_vino: 'No vino' };
   const DIAS = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
   const DIAS_C = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
+  const FRECUENCIAS = { 7: 'Cada semana', 14: 'Cada 2 semanas', 21: 'Cada 3 semanas', 30: 'Cada mes' };
+  const SITE = new URL('../', location.href).href;   // página pública (para el enlace de agendar)
+  // Ya le toca y todavía no se le avisa en este ciclo
+  const tocaAvisar = r => r.proximo <= ymd() && !(r.ultimo_aviso && ymd(new Date(r.ultimo_aviso)) >= r.proximo);
+  const starsHtml = n => `<span class="stars-sm" aria-label="${n} de 5">${'★'.repeat(n)}<span>${'★'.repeat(5 - n)}</span></span>`;
 
   const S = { me: null, isAdmin: false, servicios: [], empleados: [], view: 'hoy', arg: undefined };
   let main = $('#main');
@@ -240,11 +245,13 @@
   // =========================================================
   VIEWS.hoy = async () => {
     const hoy = ymd();
-    const [ci, la, ho] = await Promise.all([
+    const [ci, la, ho, rec] = await Promise.all([
       db.from('citas').select('*, servicios(nombre)').eq('fecha', hoy).order('hora'),
       db.from('lavados').select('*').gte('fecha', dayStart(hoy)).lt('fecha', dayStart(addDays(hoy, 1))).order('fecha', { ascending: false }),
       db.from('horarios').select('*').eq('empleado_id', S.me.id).eq('dia_semana', new Date(hoy + 'T12:00:00').getDay()).maybeSingle(),
+      db.from('recordatorios').select('proximo,ultimo_aviso').eq('activo', true).lte('proximo', hoy),
     ]);
+    const porAvisar = (rec.data || []).filter(tocaAvisar).length;
     if (ci.error) throw ci.error; if (la.error) throw la.error;
     const citas = ci.data, lavados = la.data;
     const activas = citas.filter(c => ['pendiente', 'confirmada'].includes(c.estado));
@@ -259,12 +266,13 @@
         <div class="tile"><small>Tu turno</small><strong style="font-size:1.2rem">${turno}</strong></div>
       </div>
       <button class="btn btn--block" type="button" data-go="registrar" style="margin-bottom:14px">+ Registrar lavado</button>
+      ${porAvisar ? `<button class="btn btn--glass btn--block" type="button" data-go="clientes" style="margin-bottom:14px">🔔 ${porAvisar} ${porAvisar === 1 ? 'cliente' : 'clientes'} por recordar hoy</button>` : ''}
       <section class="card"><h2>Citas de hoy</h2>${citas.length ? `<ul class="list" id="hoyCitas">${citas.map(citaItem).join('')}</ul>` : '<p class="empty">No hay citas hoy.</p>'}</section>
       <section class="card"><h2>${S.isAdmin ? 'Lavados de hoy' : 'Tus lavados de hoy'}</h2>${lavados.length ? `<ul class="list">${lavados.map(l => `
         <li class="item"><span class="item__time">${new Date(l.fecha).toLocaleTimeString('es-MX', { timeZone: C.ZONA, hour: 'numeric', minute: '2-digit' })}</span>
         <div class="item__main"><strong>${esc(servName(l.servicio_id))}</strong><small>${esc(TIPOS[l.tipo_vehiculo])}${l.placas ? ' · ' + esc(l.placas) : ''}${l.vehiculo ? ' · ' + esc(l.vehiculo) : ''} · ${esc(empName(l.empleado_id))}</small></div>
         <div class="item__side">${money(l.monto)}<br><small class="muted">${PAGOS[l.forma_pago]}</small></div></li>`).join('')}</ul>` : '<p class="empty">Aún no hay lavados registrados hoy.</p>'}</section>`;
-    $('[data-go]', main).addEventListener('click', () => go('registrar'));
+    $$('[data-go]', main).forEach(b => b.addEventListener('click', () => go(b.dataset.go)));
     const lc = $('#hoyCitas'); if (lc) wireCitas(lc, citas, () => go('hoy'));
   };
 
@@ -294,6 +302,8 @@
           <label class="field"><span>Teléfono</span><input name="cliente_telefono" type="tel" inputmode="tel" maxlength="20" value="${esc(c?.cliente_telefono || '')}"></label>
         </div>
         <label class="field"><span>Notas</span><textarea name="notas" maxlength="500" rows="2">${esc(c?.notas || '')}</textarea></label>
+        <label class="field"><span>Recordarle su próximo lavado por WhatsApp</span><select name="recordar">
+          <option value="">No (o ya está anotado)</option>${Object.entries(FRECUENCIAS).map(([d, t]) => `<option value="${d}">${t}</option>`).join('')}</select></label>
         <button class="btn btn--block" type="submit">Guardar lavado</button>
       </form>`;
     const f = $('#lavForm');
@@ -317,6 +327,13 @@
       btn.disabled = false;
       if (error) return fail(error);
       if (c) await db.from('citas').update({ estado: 'atendida' }).eq('id', c.id);
+      if (f.recordar.value) {
+        if (tel.length < 10) toast('Lavado guardado, pero sin teléfono a 10 dígitos no se puede anotar el recordatorio', 'error');
+        else {
+          const r = await db.from('recordatorios').insert({ origen: 'interno', cliente_nombre: row.cliente_nombre || 'Cliente', cliente_telefono: tel.slice(-10), vehiculo: row.vehiculo, cada_dias: Number(f.recordar.value) });
+          if (r.error) fail(r.error);
+        }
+      }
       toast(`Lavado guardado · ${money(row.monto)}`);
       c ? go('hoy') : go('registrar');
     });
@@ -366,6 +383,102 @@
       });
       if (error) return fail(error);
       close(); toast('Cita guardada'); go('citas', f.fecha.value);
+    });
+  };
+
+  // =========================================================
+  // CLIENTES: recordatorios de lavado y comentarios (QR del local)
+  // =========================================================
+  VIEWS.clientes = async () => {
+    const hoy = ymd();
+    const [r, cm] = await Promise.all([
+      db.from('recordatorios').select('*').eq('activo', true).order('proximo').limit(1000),
+      db.from('comentarios').select('*').order('creado', { ascending: false }).limit(200),
+    ]);
+    if (r.error) throw r.error; if (cm.error) throw cm.error;
+    const recs = r.data, coms = cm.data;
+    const toca = recs.filter(tocaAvisar);
+    const avisados = recs.filter(x => x.proximo <= hoy && !tocaAvisar(x));
+    const pronto = recs.filter(x => x.proximo > hoy && x.proximo <= addDays(hoy, 7));
+    const calif = coms.filter(x => x.calificacion);
+    const prom = calif.length ? (calif.reduce((s, x) => s + x.calificacion, 0) / calif.length).toFixed(1) : '—';
+    const sinLeer = coms.filter(x => !x.leido).length;
+
+    const recItem = x => `<li class="item" data-r="${x.id}">
+      <span class="item__time">${fmtDay(x.proximo)}</span>
+      <div class="item__main"><strong>${esc(x.cliente_nombre)}</strong>
+        <small>${x.vehiculo ? esc(x.vehiculo) + ' · ' : ''}${FRECUENCIAS[x.cada_dias] || 'Cada ' + x.cada_dias + ' días'} · último lavado ${fmtDay(x.ultimo_lavado)}</small>
+        ${x.ultimo_aviso ? `<small>Avisado ${fmtStamp(x.ultimo_aviso)}</small>` : ''}</div>
+      <div class="item__side">${tocaAvisar(x) ? '<span class="badge badge--toca">Toca</span>' : x.proximo <= hoy ? '<span class="badge badge--avisado">Avisado</span>' : ''}${x.origen === 'qr' ? '<br><span class="badge badge--web">QR</span>' : ''}</div>
+      <div class="item__actions">
+        <button type="button" class="btn btn--sm ${tocaAvisar(x) ? 'btn--wa' : 'btn--glass'}" data-ract="avisar">${x.ultimo_aviso && !tocaAvisar(x) ? 'Avisar otra vez' : 'Enviar recordatorio'}</button>
+        <a class="btn btn--sm btn--glass" href="tel:${esc(x.cliente_telefono)}">Llamar</a>
+        <button type="button" class="btn btn--sm btn--glass" data-ract="vino">Ya vino hoy</button>
+        <button type="button" class="btn btn--sm btn--danger" data-ract="baja">Dejar de avisar</button>
+      </div></li>`;
+    const lista = (arr, vacio) => arr.length ? `<ul class="list">${arr.map(recItem).join('')}</ul>` : `<p class="empty">${vacio}</p>`;
+
+    main.innerHTML = `
+      <div class="view-head"><h1>Clientes</h1><button class="btn btn--sm" type="button" id="nuevoRec">+ Anotar cliente</button></div>
+      <div class="tiles">
+        <div class="tile"><small>Por recordar hoy</small><strong>${toca.length}</strong></div>
+        <div class="tile"><small>Próximos 7 días</small><strong>${pronto.length}</strong></div>
+        <div class="tile"><small>Clientes anotados</small><strong>${recs.length}</strong></div>
+        <div class="tile"><small>Calificación</small><strong>${prom}</strong><em>${calif.length} opiniones</em></div>
+      </div>
+      <section class="card"><h2>Toca recordar</h2>
+        <p class="muted" style="margin-top:0">“Enviar recordatorio” abre WhatsApp con el mensaje listo; solo dale enviar.</p>
+        ${lista(toca, 'Nadie por recordar hoy.')}</section>
+      ${avisados.length ? `<section class="card"><h2>Avisados, esperando que vengan</h2>${lista(avisados, '')}</section>` : ''}
+      <section class="card"><h2>Próximos 7 días</h2>${lista(pronto, 'Nadie en los próximos días.')}</section>
+      <section class="card"><h2>Comentarios${sinLeer ? ` · ${sinLeer} nuevos` : ''}</h2>
+        ${coms.length ? `<ul class="list">${coms.map(x => `<li class="item" data-c="${x.id}">
+          <span class="item__time">${x.calificacion ? starsHtml(x.calificacion) : '—'}</span>
+          <div class="item__main"><strong>${esc(x.cliente_nombre || 'Anónimo')}</strong>
+            ${x.comentario ? `<small class="wrap">“${esc(x.comentario)}”</small>` : ''}<small>${fmtStamp(x.creado)}</small></div>
+          <div class="item__side">${x.leido ? '' : '<span class="badge badge--nuevo">Nuevo</span>'}</div>
+          <div class="item__actions">
+            ${x.cliente_telefono ? `<a class="btn btn--sm btn--glass" href="https://wa.me/${telMx(x.cliente_telefono)}" target="_blank" rel="noopener">WhatsApp</a>` : ''}
+            ${x.leido ? '' : '<button type="button" class="btn btn--sm btn--glass" data-cact="leido">Marcar leído</button>'}
+            ${S.isAdmin ? '<button type="button" class="btn btn--sm btn--danger" data-cact="borrar">Borrar</button>' : ''}
+          </div></li>`).join('')}</ul>` : '<p class="empty">Aún no hay comentarios. Llegan desde el QR del local.</p>'}</section>
+      <p class="muted">Página del QR: <a href="${SITE}cliente.html" target="_blank" rel="noopener">${SITE}cliente.html</a> · <a href="${SITE}lona.html" target="_blank" rel="noopener">Diseño para imprimir (lona)</a></p>`;
+
+    main.addEventListener('click', async e => {
+      const b = e.target.closest('[data-ract], [data-cact]'); if (!b) return;
+      if (b.dataset.ract) {
+        const x = recs.find(y => y.id === Number(b.closest('[data-r]').dataset.r)); if (!x) return;
+        const upd = async (v, msg) => { const { error } = await db.from('recordatorios').update(v).eq('id', x.id); if (error) return fail(error); toast(msg); go('clientes'); };
+        if (b.dataset.ract === 'avisar') {
+          const txt = `Hola ${x.cliente_nombre.split(' ')[0]}, te saludamos de 825 AutoSpa 🚗. Ya toca el lavado de tu ${x.vehiculo || 'auto'} (el último fue el ${fmtDay(x.ultimo_lavado)}). ¿Te apartamos un lugar? Agenda aquí: ${SITE}agendar.html o respóndenos este mensaje. Lunes a sábado 8:00 a 18:00, domingo 8:00 a 15:00.`;
+          window.open(`https://wa.me/${telMx(x.cliente_telefono)}?text=${encodeURIComponent(txt)}`, '_blank', 'noopener');
+          upd({ ultimo_aviso: new Date().toISOString() }, 'Marcado como avisado');
+        } else if (b.dataset.ract === 'vino') upd({ ultimo_lavado: hoy, ultimo_aviso: null }, 'Listo: vuelve a contar desde hoy');
+        else confirmTwice(b, () => upd({ activo: false }, 'Ya no se le recordará'));
+        return;
+      }
+      const id = Number(b.closest('[data-c]').dataset.c);
+      if (b.dataset.cact === 'leido') { const { error } = await db.from('comentarios').update({ leido: true }).eq('id', id); if (error) return fail(error); go('clientes'); }
+      else confirmTwice(b, async () => { const { error } = await db.from('comentarios').delete().eq('id', id); if (error) return fail(error); toast('Comentario borrado'); go('clientes'); });
+    });
+
+    $('#nuevoRec').addEventListener('click', () => {
+      const { el, close } = sheet('Anotar cliente', `<form>
+        <div class="grid2"><label class="field"><span>Nombre</span><input name="nombre" required minlength="2" maxlength="80"></label>
+        <label class="field"><span>WhatsApp</span><input name="tel" type="tel" required inputmode="tel" maxlength="20"></label></div>
+        <label class="field"><span>Vehículo</span><input name="vehiculo" maxlength="80" placeholder="Marca, modelo, color"></label>
+        <label class="field"><span>Cada cuánto</span></label>${chips('cada_dias', FRECUENCIAS, '14')}
+        <label class="field"><span>Último lavado</span><input name="ultimo" type="date" required value="${hoy}" max="${hoy}"></label>
+        <button class="btn btn--block">Guardar</button></form>`);
+      $('form', el).addEventListener('submit', async e => {
+        e.preventDefault(); const f = e.target;
+        const tel = f.tel.value.replace(/\D/g, '');
+        if (tel.length < 10) { toast('El teléfono debe tener 10 dígitos', 'error'); return; }
+        const { error } = await db.from('recordatorios').insert({ origen: 'interno', cliente_nombre: f.nombre.value.trim(), cliente_telefono: tel.slice(-10),
+          vehiculo: f.vehiculo.value.trim() || null, cada_dias: Number(f.cada_dias.value), ultimo_lavado: f.ultimo.value });
+        if (error) return fail(error);
+        close(); toast('Cliente anotado'); go('clientes');
+      });
     });
   };
 
@@ -592,7 +705,7 @@
       const h = data.find(x => x.empleado_id === eid && x.dia_semana === dia);
       const { el, close } = sheet(`${empName(eid)} · ${DIAS[dia]}`, `<form>
         ${chips('trabaja', { si: 'Trabaja', no: 'Descansa' }, h ? 'si' : 'no')}
-        <div class="grid2"><label class="field"><span>Entrada</span><input name="ini" type="time" value="${h?.hora_inicio?.slice(0, 5) || '09:00'}"></label>
+        <div class="grid2"><label class="field"><span>Entrada</span><input name="ini" type="time" value="${h?.hora_inicio?.slice(0, 5) || '08:00'}"></label>
         <label class="field"><span>Salida</span><input name="fin" type="time" value="${h?.hora_fin?.slice(0, 5) || '18:00'}"></label></div>
         <label class="check" style="display:flex;gap:.5rem;margin-bottom:14px"><input type="checkbox" name="todos"> <span class="muted">Aplicar igual de lunes a sábado</span></label>
         <button class="btn btn--block">Guardar</button></form>`);
@@ -623,7 +736,8 @@
       <div class="view-head"><h1>Ajustes</h1></div>
       <form class="card" id="af"><h2>Citas en línea</h2>
         <div class="grid2"><label class="field"><span>Abre</span><input type="time" name="hora_apertura" value="${a.hora_apertura.slice(0, 5)}"></label>
-        <label class="field"><span>Cierra</span><input type="time" name="hora_cierre" value="${a.hora_cierre.slice(0, 5)}"></label></div>
+        <label class="field"><span>Cierra (lun a sáb)</span><input type="time" name="hora_cierre" value="${a.hora_cierre.slice(0, 5)}"></label></div>
+        <div class="grid2"><span></span><label class="field"><span>Cierra (domingo)</span><input type="time" name="cierre_domingo" value="${(a.cierre_domingo || '15:00').slice(0, 5)}"></label></div>
         <div class="grid2"><label class="field"><span>Autos por hora</span><input type="number" name="capacidad_hora" min="1" max="20" value="${a.capacidad_hora}"></label>
         <label class="field"><span>Días de anticipación</span><input type="number" name="dias_anticipacion" min="1" max="90" value="${a.dias_anticipacion}"></label></div>
         <label class="field"><span>Días que se reciben citas</span></label>
@@ -642,9 +756,9 @@
     $('#af').addEventListener('submit', async e => {
       e.preventDefault(); const f = e.target;
       const dias = $$('#dias .chip').filter(b => b.getAttribute('aria-pressed') === 'true').map(b => Number(b.dataset.d));
-      if (f.hora_cierre.value <= f.hora_apertura.value) { toast('La hora de cierre debe ser después de la apertura', 'error'); return; }
+      if (f.hora_cierre.value <= f.hora_apertura.value || f.cierre_domingo.value <= f.hora_apertura.value) { toast('La hora de cierre debe ser después de la apertura', 'error'); return; }
       const { error } = await db.from('ajustes').update({
-        hora_apertura: f.hora_apertura.value, hora_cierre: f.hora_cierre.value, capacidad_hora: Number(f.capacidad_hora.value),
+        hora_apertura: f.hora_apertura.value, hora_cierre: f.hora_cierre.value, cierre_domingo: f.cierre_domingo.value, capacidad_hora: Number(f.capacidad_hora.value),
         dias_anticipacion: Number(f.dias_anticipacion.value), dias_abierto: dias, actualizado: new Date().toISOString(),
       }).eq('id', 1);
       if (error) return fail(error); toast('Ajustes guardados');

@@ -2,7 +2,8 @@
 -- 825 AutoSpa — Base de datos del sistema de gestión
 -- Supabase (PostgreSQL). Se aplica una sola vez en un proyecto nuevo.
 --
--- Tablas: servicios, empleados, horarios, citas, lavados, ajustes
+-- Tablas: servicios, empleados, horarios, citas, lavados, ajustes,
+--         recordatorios y comentarios (los clientes llegan por el QR del local)
 -- Seguridad: Row Level Security en todas las tablas.
 --   · Público (anon): solo ve nombres de servicios, consulta horarios
 --     libres y crea citas "pendientes" desde la página.
@@ -14,8 +15,9 @@
 create table public.ajustes (
   id            smallint primary key default 1 check (id = 1),   -- una sola fila
   capacidad_hora smallint not null default 2 check (capacidad_hora between 1 and 20),
-  hora_apertura time not null default '09:00',
-  hora_cierre   time not null default '18:00',
+  hora_apertura time not null default '08:00',
+  hora_cierre   time not null default '18:00',                   -- lunes a sábado
+  cierre_domingo time not null default '15:00',
   dias_abierto  smallint[] not null default '{0,1,2,3,4,5,6}',   -- 0 = domingo
   dias_anticipacion smallint not null default 21 check (dias_anticipacion between 1 and 90),
   actualizado   timestamptz not null default now()
@@ -110,6 +112,35 @@ create table public.lavados (
 create index lavados_fecha_idx on public.lavados (fecha);
 create index lavados_empleado_idx on public.lavados (empleado_id);
 
+-- ---------- Recordatorios de lavado (el cliente se anota con el QR del local) ----------
+-- Un registro por teléfono. "proximo" se calcula solo: último lavado + cada cuántos días.
+create table public.recordatorios (
+  id               bigint generated always as identity primary key,
+  creado           timestamptz not null default now(),
+  origen           text not null default 'qr' check (origen in ('qr', 'interno')),
+  cliente_nombre   text not null check (char_length(cliente_nombre) between 2 and 80),
+  cliente_telefono text not null unique check (cliente_telefono ~ '^[0-9]{10}$'),   -- 10 dígitos
+  vehiculo         text check (char_length(vehiculo) <= 80),
+  cada_dias        smallint not null default 14 check (cada_dias between 7 and 90),
+  ultimo_lavado    date not null default ((now() at time zone 'America/Mexico_City')::date),
+  proximo          date generated always as (ultimo_lavado + cada_dias) stored,
+  ultimo_aviso     timestamptz,                                   -- cuándo se le mandó el último WhatsApp
+  activo           boolean not null default true
+);
+create index recordatorios_proximo_idx on public.recordatorios (proximo) where activo;
+
+-- ---------- Comentarios y calificaciones (QR del local) ----------
+create table public.comentarios (
+  id               bigint generated always as identity primary key,
+  creado           timestamptz not null default now(),
+  calificacion     smallint check (calificacion between 1 and 5),
+  comentario       text check (char_length(comentario) <= 1000),
+  cliente_nombre   text check (char_length(cliente_nombre) <= 80),
+  cliente_telefono text check (cliente_telefono is null or cliente_telefono ~ '^[0-9]{10}$'),
+  leido            boolean not null default false,
+  check (calificacion is not null or char_length(btrim(comentario)) > 0)
+);
+
 -- =========================================================
 -- Funciones de apoyo (security definer: leen empleados sin recursión de RLS)
 -- =========================================================
@@ -144,7 +175,9 @@ begin
   return query
     with slots as (
       select s::time as h
-      from generate_series(p_fecha + a.hora_apertura, p_fecha + a.hora_cierre - interval '1 hour', interval '1 hour') s
+      from generate_series(p_fecha + a.hora_apertura,
+                           p_fecha + (case when extract(dow from p_fecha) = 0 then a.cierre_domingo else a.hora_cierre end) - interval '1 hour',
+                           interval '1 hour') s
     )
     select slots.h,
            greatest(0, a.capacidad_hora - (select count(*)::int from public.citas c
@@ -173,7 +206,8 @@ begin
     raise exception 'Fecha fuera de rango';
   end if;
   if not (extract(dow from new.fecha)::smallint = any (a.dias_abierto))
-     or new.hora < a.hora_apertura or new.hora >= a.hora_cierre then
+     or new.hora < a.hora_apertura
+     or new.hora >= (case when extract(dow from new.fecha) = 0 then a.cierre_domingo else a.hora_cierre end) then
     raise exception 'Fuera del horario de atención';
   end if;
   select count(*) into ocupadas from public.citas
@@ -191,6 +225,45 @@ begin
 end $$;
 create trigger citas_validar_web before insert on public.citas
   for each row execute function public.validar_cita_web();
+
+-- Recordatorios: si el teléfono ya está anotado, se actualiza en vez de duplicarlo
+create or replace function public.guardar_recordatorio()
+returns trigger language plpgsql security definer set search_path = public
+as $$
+declare hoy date := (now() at time zone 'America/Mexico_City')::date;
+begin
+  new.cliente_telefono := right(regexp_replace(new.cliente_telefono, '\D', '', 'g'), 10);
+  if new.origen = 'qr' or auth.uid() is null then            -- desde el QR: siempre cuenta desde hoy
+    new.origen := 'qr'; new.ultimo_lavado := hoy; new.ultimo_aviso := null; new.activo := true;
+  end if;
+  update public.recordatorios r
+     set cliente_nombre = new.cliente_nombre,
+         vehiculo       = coalesce(new.vehiculo, r.vehiculo),
+         cada_dias      = new.cada_dias,
+         ultimo_lavado  = greatest(r.ultimo_lavado, new.ultimo_lavado),
+         ultimo_aviso   = null,
+         activo         = true
+   where r.cliente_telefono = new.cliente_telefono;
+  if found then return null; end if;                          -- ya existía: no se inserta otro
+  return new;
+end $$;
+create trigger recordatorios_guardar before insert on public.recordatorios
+  for each row execute function public.guardar_recordatorio();
+
+-- Al registrar un lavado con teléfono, su recordatorio vuelve a contar desde ese día
+create or replace function public.lavado_reinicia_recordatorio()
+returns trigger language plpgsql security definer set search_path = public
+as $$
+begin
+  if new.cliente_telefono is null then return new; end if;
+  update public.recordatorios
+     set ultimo_lavado = (new.fecha at time zone 'America/Mexico_City')::date, ultimo_aviso = null
+   where cliente_telefono = right(regexp_replace(new.cliente_telefono, '\D', '', 'g'), 10)
+     and ultimo_lavado < (new.fecha at time zone 'America/Mexico_City')::date;
+  return new;
+end $$;
+create trigger lavados_recordatorio after insert on public.lavados
+  for each row execute function public.lavado_reinicia_recordatorio();
 
 -- Cuentas que se registraron pero aún no son empleados (para que el admin las apruebe)
 create or replace function public.cuentas_pendientes()
@@ -213,6 +286,8 @@ alter table public.empleados enable row level security;
 alter table public.horarios  enable row level security;
 alter table public.citas     enable row level security;
 alter table public.lavados   enable row level security;
+alter table public.recordatorios enable row level security;
+alter table public.comentarios   enable row level security;
 
 -- Ajustes: cualquiera lee (el formulario necesita el horario); solo admin cambia
 create policy ajustes_leer on public.ajustes for select using (true);
@@ -247,12 +322,28 @@ create policy lavados_personal_leer on public.lavados for select to authenticate
 create policy lavados_admin_upd on public.lavados for update to authenticated using (public.es_admin()) with check (public.es_admin());
 create policy lavados_admin_del on public.lavados for delete to authenticated using (public.es_admin());
 
+-- Recordatorios: el público se anota (QR); el personal los ve y los atiende; admin borra
+create policy recordatorios_qr_crear on public.recordatorios for insert to anon with check (origen = 'qr');
+create policy recordatorios_personal_crear on public.recordatorios for insert to authenticated with check (public.es_personal());
+create policy recordatorios_personal_leer on public.recordatorios for select to authenticated using (public.es_personal());
+create policy recordatorios_personal_upd on public.recordatorios for update to authenticated using (public.es_personal()) with check (public.es_personal());
+create policy recordatorios_admin_del on public.recordatorios for delete to authenticated using (public.es_admin());
+
+-- Comentarios: el público solo escribe; el personal los lee y marca como leídos; admin borra
+create policy comentarios_qr_crear on public.comentarios for insert to anon with check (not leido);
+create policy comentarios_personal_leer on public.comentarios for select to authenticated using (public.es_personal());
+create policy comentarios_personal_upd on public.comentarios for update to authenticated using (public.es_personal()) with check (public.es_personal());
+create policy comentarios_admin_del on public.comentarios for delete to authenticated using (public.es_admin());
+
 -- ---------- Permisos por columna para el público ----------
 revoke all on public.servicios from anon;
 grant select (id, nombre, duracion_min, activo, orden) on public.servicios to anon;   -- sin precios
 revoke all on public.citas from anon;
 grant insert (origen, cliente_nombre, cliente_telefono, vehiculo, tipo_vehiculo, servicio_id, fecha, hora, notas)
   on public.citas to anon;
+revoke all on public.recordatorios, public.comentarios from anon;
+grant insert (origen, cliente_nombre, cliente_telefono, vehiculo, cada_dias) on public.recordatorios to anon;
+grant insert (calificacion, comentario, cliente_nombre, cliente_telefono) on public.comentarios to anon;
 revoke all on public.empleados, public.horarios, public.lavados from anon;
 grant select on public.ajustes to anon;
 grant execute on function public.horarios_disponibles(date) to anon, authenticated;

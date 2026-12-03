@@ -187,3 +187,10 @@ td.num, th.num { text-align: right; }
 @media (min-width: 700px) { .sheet { place-items: center; } .sheet__panel { width: min(560px, 92vw); border-radius: 20px; border: 1px solid var(--hairline); } }
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition-duration: .01s !important; } }
+
+/* Clientes: recordatorios y comentarios */
+.badge--toca { color: var(--accent-soft); } .badge--avisado { color: var(--info); } .badge--nuevo { color: var(--warn); }
+.stars-sm { color: var(--accent); letter-spacing: .05em; white-space: nowrap; }
+.stars-sm span { color: rgba(255, 255, 255, .2); }
+.item__main small.wrap { white-space: normal; }
+.btn--wa { background: #25d366; border-color: #25d366; color: #fff; }
