@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&display=swap">
-  <link rel="stylesheet" href="styles.css?v=28">
+  <link rel="stylesheet" href="styles.css?v=29">
 </head>
 <body data-page="ubicacion">
 
@@ -79,7 +79,7 @@
           </header>
           <p class="status" id="openStatus" aria-live="polite"></p>
         </div>
-        <!-- Si cambias el horario aquí, cámbialo también en HORARIO dentro de script.js -->
+        <!-- El horario se edita desde el sistema (Mi página); esto es solo el texto de respaldo -->
         <table class="hours" id="hoursTable">
           <tbody>
             <tr data-day="1"><th>Lunes</th><td>8:00 – 18:00</td></tr>
@@ -100,7 +100,7 @@
       <div class="footer__brand">
         <a href="index.html" class="logo" aria-label="825 AutoSpa, inicio"><img class="logo__img" src="img/marca/logo-825-120.png" width="127" height="120" alt=""></a>
         <p class="footer__tag">Que tu auto hable bien de ti.</p>
-        <p>Avenida Cholula #19, Sanctorum,<br>Cuautlancingo, Puebla.<br>Lunes a sábado de 8:00 a 18:00.<br>Domingo de 8:00 a 15:00.</p>
+        <p>Avenida Cholula #19, Sanctorum,<br>Cuautlancingo, Puebla.<br><span data-horario>Lunes a sábado de 8:00 a 18:00.<br>Domingo de 8:00 a 15:00.</span></p>
       </div>
 
       <div class="footer__col">
@@ -144,6 +144,8 @@
   </a>
 
   <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
-  <script src="script.js?v=28"></script>
+  <script src="script.js?v=29"></script>
+  <script src="js/config.js?v=29"></script>
+  <script src="js/pagina.js?v=29" defer></script>
 </body>
 </html>

@@ -248,6 +248,12 @@
     horarios: [
       { el: '.main .view-head', t: 'Horarios', d: 'Los turnos de cada día. Toca un día para cambiarlo.' },
     ],
+    pagina: [
+      { el: '#pubs', t: 'Publicaciones', d: 'Pon promociones, avisos o novedades con foto. Salen en la página principal en cuanto las publicas.' },
+      { el: '#nuevaPub', t: 'Publicar', d: 'Escribe un título, un texto y, si quieres, sube una foto y agrega un botón para agendar o escribir por WhatsApp.' },
+      { el: '#avisoF', t: 'Aviso destacado', d: 'Una franja corta arriba de todas las páginas, por ejemplo si un día cierras más temprano.' },
+      { el: '#horF', t: 'Horario', d: 'Cámbialo aquí y se actualiza solo en toda la página y en las horas para agendar.' },
+    ],
     ajustes: [
       { el: '#af', t: 'Citas en línea', d: 'Los días y horas en que los clientes pueden agendar desde la página, y cuántos autos atiendes a la vez.' },
       { el: '#nuevoServ', t: 'Servicios y precios', d: 'Lo que cambies aquí se actualiza también en la página de agendar.' },
@@ -363,7 +369,7 @@
   // Navegación
   // =========================================================
   const VIEWS = {};
-  const ADMIN_ONLY = ['reportes', 'empleados', 'ajustes', 'caja'];
+  const ADMIN_ONLY = ['reportes', 'empleados', 'ajustes', 'caja', 'pagina'];
   function go(view, arg) {
     if (!VIEWS[view] || (ADMIN_ONLY.includes(view) && !S.isAdmin)) view = 'hoy';
     S.view = view; S.arg = arg;
@@ -1290,6 +1296,154 @@
   // =========================================================
   // AJUSTES (admin): horario de citas y servicios
   // =========================================================
+  // =========================================================
+  // MI PÁGINA (editor de la página principal)
+  // =========================================================
+  const ETIQUETAS = { '': 'Sin etiqueta', 'Promoción': 'Promoción', 'Aviso': 'Aviso', 'Nuevo': 'Nuevo' };
+  const BOTONES = { '': 'Sin botón', agendar: 'Agendar cita', whatsapp: 'Escribir por WhatsApp', precios: 'Ver precios', otro: 'Otro enlace' };
+  const BOTON_URL = { agendar: 'agendar.html', whatsapp: `https://wa.me/${(window.APP_CONFIG || {}).WHATSAPP || '522215689753'}`, precios: 'precios.html' };
+  const BOTON_TXT = { agendar: 'Agendar cita', whatsapp: 'Escríbenos', precios: 'Ver precios' };
+  // Achica la foto antes de subirla (las del celular pesan mucho)
+  const achicarFoto = file => new Promise((res, rej) => {
+    const img = new Image(), url = URL.createObjectURL(file);
+    img.onload = () => {
+      const k = Math.min(1, 1600 / Math.max(img.width, img.height)), c = document.createElement('canvas');
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+      c.toBlob(b => b ? res(b) : rej(new Error('No se pudo leer la foto')), 'image/jpeg', 0.85);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('Esa foto no se pudo abrir')); };
+    img.src = url;
+  });
+  const subirFoto = async file => {
+    const blob = await achicarFoto(file);
+    const path = `pub/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`;
+    const { error } = await db.storage.from('pagina').upload(path, blob, { contentType: 'image/jpeg', upsert: false });
+    if (error) throw error;
+    return db.storage.from('pagina').getPublicUrl(path).data.publicUrl;
+  };
+  const borrarFoto = url => {
+    const i = (url || '').indexOf('/pagina/'); if (i < 0) return;
+    db.storage.from('pagina').remove([url.slice(i + 8)]).catch(() => {});
+  };
+  const faltaSql = e => /publicaciones|aviso|bucket|schema cache|does not exist/i.test(e?.message || '');
+
+  VIEWS.pagina = async () => {
+    const [aj, pub] = await Promise.all([
+      db.from('ajustes').select('*').eq('id', 1).single(),
+      db.from('publicaciones').select('*').order('fijado', { ascending: false }).order('creado', { ascending: false }),
+    ]);
+    if (aj.error) throw aj.error;
+    const a = aj.data, sinTabla = !!pub.error, pubs = pub.data || [];
+    const hoy = ymd();
+    const estado = p => !p.activo ? ['Oculta', 'cancelada'] : p.vence && p.vence < hoy ? ['Vencida', 'no_vino'] : ['Publicada', 'atendida'];
+    main.innerHTML = `
+      <div class="view-head"><div><h1>Mi página</h1><p class="muted">Lo que cambies aquí se ve al momento en la página de 825 AutoSpa.</p></div>
+        <a class="btn btn--sm btn--glass" href="../" target="_blank" rel="noopener">Ver mi página ↗</a></div>
+      ${sinTabla || !('aviso' in a) ? `<section class="card card--alerta"><h2>Falta un paso para activar el editor</h2>
+        <p class="muted" style="margin-top:0">Hay que correr una sola vez el archivo <b>supabase/pagina.sql</b> en Supabase (SQL Editor &gt; Run). Mientras tanto ya puedes cambiar el horario.</p></section>` : ''}
+
+      <section class="card" id="pubs"><div class="view-head" style="margin-bottom:8px"><h2 style="margin:0">Publicaciones</h2><button class="btn btn--sm" type="button" id="nuevaPub" ${sinTabla ? 'disabled' : ''}>+ Publicar</button></div>
+        <p class="muted" style="margin-top:0">Promociones, avisos o novedades. Salen en la página principal, con foto si quieres.</p>
+        ${pubs.length ? `<ul class="list">${pubs.map(p => { const [t, c] = estado(p); return `<li class="item pub" data-p="${p.id}">
+          ${p.imagen_url ? `<img class="pub__img" src="${esc(p.imagen_url)}" alt="" loading="lazy">` : '<span class="pub__img pub__img--none" aria-hidden="true">📣</span>'}
+          <div class="item__main"><strong>${p.fijado ? '📌 ' : ''}${esc(p.titulo)}</strong>
+            <small>${p.etiqueta ? esc(p.etiqueta) + ' · ' : ''}${p.vence ? 'Hasta el ' + fmtDay(p.vence) : 'Sin fecha de fin'}</small></div>
+          <span class="badge badge--${c}">${t}</span>
+          <div class="item__actions"><button class="btn btn--sm btn--glass" type="button" data-a="editar">Editar</button>
+            <button class="btn btn--sm btn--glass" type="button" data-a="ver">${p.activo ? 'Ocultar' : 'Mostrar'}</button>
+            <button class="btn btn--sm btn--danger" type="button" data-a="borrar">Borrar</button></div></li>`; }).join('')}</ul>`
+          : `<p class="empty">${sinTabla ? 'Disponible al correr el paso de arriba.' : 'Aún no hay publicaciones. Toca “+ Publicar” para poner la primera.'}</p>`}
+      </section>
+
+      <form class="card" id="avisoF"><h2>Aviso destacado</h2>
+        <p class="muted" style="margin-top:0">Una franja corta arriba de todas las páginas. Ej.: “Este lunes 16 cerramos a las 2 pm”.</p>
+        <label class="field"><span>Texto del aviso</span><input name="aviso" maxlength="200" value="${esc(a.aviso || '')}" placeholder="Escribe el aviso" ${'aviso' in a ? '' : 'disabled'}></label>
+        <label class="check"><input type="checkbox" name="aviso_activo" ${a.aviso_activo ? 'checked' : ''} ${'aviso' in a ? '' : 'disabled'}> Mostrar el aviso en la página</label>
+        <button class="btn btn--block" ${'aviso' in a ? '' : 'disabled'}>Guardar aviso</button></form>
+
+      <form class="card" id="horF"><h2>Horario</h2>
+        <p class="muted" style="margin-top:0">Se actualiza en la página (pie de página, Ubicación y “Abierto ahora”) y en las horas para agendar.</p>
+        <div class="grid2"><label class="field"><span>Abre</span><input type="time" name="hora_apertura" value="${a.hora_apertura.slice(0, 5)}" required></label>
+          <label class="field"><span>Cierra (lunes a sábado)</span><input type="time" name="hora_cierre" value="${a.hora_cierre.slice(0, 5)}" required></label></div>
+        <div class="grid2"><label class="field"><span>Cierra (domingo)</span><input type="time" name="cierre_domingo" value="${(a.cierre_domingo || '15:00').slice(0, 5)}" required></label><span></span></div>
+        <label class="field"><span>Días que abre</span></label>
+        <div class="chips" id="hdias">${[1, 2, 3, 4, 5, 6, 0].map(d => `<button type="button" class="chip" data-d="${d}" aria-pressed="${a.dias_abierto.includes(d)}">${DIAS_C[d]}</button>`).join('')}</div>
+        <button class="btn btn--block">Guardar horario</button></form>`;
+
+    $('#hdias').addEventListener('click', e => { const b = e.target.closest('.chip'); if (b) b.setAttribute('aria-pressed', String(b.getAttribute('aria-pressed') !== 'true')); });
+    $('#horF').addEventListener('submit', async e => {
+      e.preventDefault(); const f = e.target;
+      const dias = $$('#hdias .chip').filter(b => b.getAttribute('aria-pressed') === 'true').map(b => Number(b.dataset.d));
+      if (!dias.length) return toast('Elige al menos un día', 'error');
+      if (f.hora_cierre.value <= f.hora_apertura.value || f.cierre_domingo.value <= f.hora_apertura.value) return toast('La hora de cierre debe ser después de la apertura', 'error');
+      const { error } = await db.from('ajustes').update({ hora_apertura: f.hora_apertura.value, hora_cierre: f.hora_cierre.value, cierre_domingo: f.cierre_domingo.value, dias_abierto: dias, actualizado: new Date().toISOString() }).eq('id', 1);
+      if (error) return fail(error); toast('Horario guardado · ya se ve en la página');
+    });
+    $('#avisoF').addEventListener('submit', async e => {
+      e.preventDefault(); const f = e.target, txt = f.aviso.value.trim();
+      if (f.aviso_activo.checked && !txt) return toast('Escribe el texto del aviso', 'error');
+      const { error } = await db.from('ajustes').update({ aviso: txt || null, aviso_activo: f.aviso_activo.checked, actualizado: new Date().toISOString() }).eq('id', 1);
+      if (error) return fail(faltaSql(error) ? new Error('Falta correr supabase/pagina.sql') : error);
+      toast(f.aviso_activo.checked ? 'Aviso publicado' : 'Aviso guardado (oculto)');
+    });
+
+    const editar = p => {
+      p = p || {};
+      const btnKey = !p.boton_url ? '' : Object.keys(BOTON_URL).find(k => BOTON_URL[k] === p.boton_url) || 'otro';
+      const { el, close } = sheet(p.id ? 'Editar publicación' : 'Nueva publicación', `<form autocomplete="off">
+        <label class="field"><span>Título</span><input name="titulo" required maxlength="120" value="${esc(p.titulo || '')}" placeholder="Ej.: 2x1 en lavado de motor"></label>
+        <label class="field"><span>Texto</span><textarea name="texto" rows="4" maxlength="1000" placeholder="Detalles, precio, hasta cuándo aplica…">${esc(p.texto || '')}</textarea></label>
+        <label class="field"><span>Etiqueta</span></label>${chips('etiqueta', ETIQUETAS, p.etiqueta || '')}
+        <label class="field"><span>Foto (opcional)</span><input type="file" name="foto" accept="image/*"></label>
+        <div class="pub__prev" ${p.imagen_url ? '' : 'hidden'}><img src="${esc(p.imagen_url || '')}" alt=""><button type="button" class="btn btn--sm btn--glass" data-quitar>Quitar foto</button></div>
+        <label class="field"><span>Botón</span><select name="boton">${Object.entries(BOTONES).map(([k, v]) => `<option value="${k}" ${k === btnKey ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+        <div class="grid2" data-otro ${btnKey === 'otro' ? '' : 'hidden'}><label class="field"><span>Texto del botón</span><input name="boton_texto" maxlength="40" value="${esc(btnKey === 'otro' ? p.boton_texto || '' : '')}"></label>
+          <label class="field"><span>Enlace</span><input name="boton_url" type="url" maxlength="300" placeholder="https://…" value="${esc(btnKey === 'otro' ? p.boton_url || '' : '')}"></label></div>
+        <div class="grid2"><label class="field"><span>Mostrar hasta (opcional)</span><input type="date" name="vence" value="${p.vence || ''}" min="${hoy}"></label>
+          <label class="check" style="align-self:end;margin-bottom:14px"><input type="checkbox" name="fijado" ${p.fijado ? 'checked' : ''}> Fijar hasta arriba</label></div>
+        <button class="btn btn--block">${p.id ? 'Guardar cambios' : 'Publicar'}</button></form>`);
+      const f = $('form', el), prev = $('.pub__prev', el);
+      let foto = p.imagen_url || null;
+      f.boton.addEventListener('change', () => { $('[data-otro]', el).hidden = f.boton.value !== 'otro'; });
+      f.foto.addEventListener('change', () => { const file = f.foto.files[0]; if (!file) return; $('img', prev).src = URL.createObjectURL(file); prev.hidden = false; });
+      $('[data-quitar]', el).addEventListener('click', () => { foto = null; f.foto.value = ''; prev.hidden = true; });
+      f.addEventListener('submit', async e => {
+        e.preventDefault();
+        const btn = $('button.btn--block', f); btn.disabled = true; btn.textContent = 'Guardando…';
+        try {
+          if (f.foto.files[0]) foto = await subirFoto(f.foto.files[0]);
+          const k = f.boton.value;
+          const row = {
+            titulo: f.titulo.value.trim(), texto: f.texto.value.trim() || null, etiqueta: f.etiqueta.value || null, imagen_url: foto,
+            boton_texto: k === 'otro' ? f.boton_texto.value.trim() || 'Ver más' : BOTON_TXT[k] || null,
+            boton_url: k === 'otro' ? f.boton_url.value.trim() || null : BOTON_URL[k] || null,
+            vence: f.vence.value || null, fijado: f.fijado.checked,
+          };
+          if (!row.boton_url) row.boton_texto = null;
+          const { error } = p.id ? await db.from('publicaciones').update(row).eq('id', p.id) : await db.from('publicaciones').insert(row);
+          if (error) throw error;
+          if (p.imagen_url && p.imagen_url !== foto) borrarFoto(p.imagen_url);
+          close(); toast(p.id ? 'Publicación actualizada' : 'Publicado · ya se ve en la página'); go('pagina');
+        } catch (err) { btn.disabled = false; btn.textContent = p.id ? 'Guardar cambios' : 'Publicar'; fail(faltaSql(err) ? new Error('Falta correr supabase/pagina.sql') : err); }
+      });
+    };
+    $('#nuevaPub').addEventListener('click', () => editar());
+    $('#pubs').addEventListener('click', async e => {
+      const b = e.target.closest('[data-a]'); if (!b) return;
+      const p = pubs.find(x => x.id === Number(b.closest('[data-p]').dataset.p));
+      if (b.dataset.a === 'editar') return editar(p);
+      if (b.dataset.a === 'ver') {
+        const { error } = await db.from('publicaciones').update({ activo: !p.activo }).eq('id', p.id);
+        if (error) return fail(error); toast(p.activo ? 'Publicación oculta' : 'Publicación visible'); return go('pagina');
+      }
+      if (b.dataset.a === 'borrar') confirmTwice(b, async () => {
+        const { error } = await db.from('publicaciones').delete().eq('id', p.id);
+        if (error) return fail(error); if (p.imagen_url) borrarFoto(p.imagen_url); toast('Publicación borrada'); go('pagina');
+      });
+    });
+  };
+
   VIEWS.ajustes = async () => {
     await loadCatalogs();
     const { data: a, error } = await db.from('ajustes').select('*').eq('id', 1).single();

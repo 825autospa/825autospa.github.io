@@ -44,29 +44,33 @@ tabs.forEach(tab => tab.addEventListener('click', () => {
 }));
 
 // ===== Horario: día actual y abierto/cerrado (ubicacion.html) =====
-// Formato: [apertura, cierre] en horas (24h). Domingo = 0.
-// Si cambias el horario, cámbialo también en la tabla de ubicacion.html.
-const HORARIO = {
+// Formato: [apertura, cierre] en horas (24h); null = cerrado. Domingo = 0.
+// js/pagina.js lo reemplaza con el horario que Freddy guarda en el sistema.
+let HORARIO = {
   0: [8, 15],
   1: [8, 18], 2: [8, 18], 3: [8, 18], 4: [8, 18], 5: [8, 18],
   6: [8, 18],
 };
 const now = new Date();
-const status = document.getElementById('openStatus');
-if (status) {
+const fmtHora = h => `${Math.floor(h)}:${String(Math.round((h % 1) * 60)).padStart(2, '0')}`;
+function pintarHorario() {
+  const status = document.getElementById('openStatus');
+  if (!status) return;
   const today = now.getDay();
   const hour = now.getHours() + now.getMinutes() / 60;
-  document.querySelector(`#hoursTable tr[data-day="${today}"]`)?.classList.add('is-today');
-
-  const [open, close] = HORARIO[today];
-  if (hour >= open && hour < close) {
-    status.textContent = `Abierto ahora · cierra a las ${close}:00`;
+  document.querySelectorAll('#hoursTable tr').forEach(tr => tr.classList.toggle('is-today', tr.dataset.day === String(today)));
+  status.classList.remove('is-open', 'is-closed');
+  const h = HORARIO[today];
+  if (h && hour >= h[0] && hour < h[1]) {
+    status.textContent = `Abierto ahora · cierra a las ${fmtHora(h[1])}`;
     status.classList.add('is-open');
   } else {
-    status.textContent = hour < open ? `Cerrado · abrimos hoy a las ${open}:00` : 'Cerrado por hoy';
+    status.textContent = h && hour < h[0] ? `Cerrado · abrimos hoy a las ${fmtHora(h[0])}` : h ? 'Cerrado por hoy' : 'Hoy no abrimos';
     status.classList.add('is-closed');
   }
 }
+pintarHorario();
+window.aplicarHorario = H => { HORARIO = H; pintarHorario(); };
 
 // ===== Animación al aparecer =====
 const revealEls = document.querySelectorAll('.section__head, .card, .extras, .hours, .svc');
