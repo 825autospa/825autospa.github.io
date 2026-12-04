@@ -187,6 +187,136 @@
     } catch (err) { fail(err); show('auth'); }
     finally { booting = false; }
   }
+  // ---------- Guías paso a paso (salen solas una vez por sección; el botón "Cómo funciona" las repite) ----------
+  const MENU = v => [`.topnav [data-view="${v}"]`, `.tabs [data-view="${v}"]`];
+  const TOURS = {
+    hoy: [
+      { t: '¡Bienvenido al sistema de 825 AutoSpa!', d: 'Te enseño en un minuto cómo se usa. Cada sección tiene su propia guía que sale solo la primera vez. Puedes saltarla cuando quieras.' },
+      { el: ['.topnav', '.tabs'], t: 'El menú', d: 'Aquí cambias de sección: registrar lavados, citas, ventas, clientes, caja y reportes.' },
+      { el: '.dash__bal', t: 'Lo que llevas hoy', d: 'El dinero del día comparado con ayer y separado por forma de pago. Desde aquí también registras un lavado o vendes un producto.' },
+      { el: '.dash__st', t: 'Tarjetas rápidas', d: 'Toca cualquier tarjeta para ir directo: autos lavados, productos vendidos, citas por atender y clientes a los que toca recordar.' },
+      { el: '.dash__cit', t: 'Citas de hoy', d: 'Las citas del día con botones para avisar por WhatsApp, confirmar o marcar que ya se atendieron.' },
+      { el: MENU('citas'), t: 'Citas desde la página', d: 'Cuando un cliente agenda en la página web, aquí aparece un número y suena un aviso. Tenlo abierto para no perderte ninguna.' },
+      { el: '.tour-help', t: '¿Dudas?', d: 'Este botón repite la guía de la sección en la que estés.' },
+    ],
+    registrar: [
+      { el: '#lavForm .chips', t: 'Registrar un lavado', d: 'Cada auto que se lava se anota aquí. Primero elige el tipo de vehículo.' },
+      { el: '#lavForm [name="servicio_id"]', t: 'Servicio y cobro', d: 'Elige el servicio; el precio se llena solo y lo puedes cambiar si cobraste otra cantidad.' },
+      { el: '#lavForm [name="empleado_id"]', t: '¿Quién lo lavó?', d: 'Así cada quien ve lo que hizo en el día y salen los reportes por empleado.' },
+      { el: '#lavForm [name="recordar"]', t: 'Recordatorio', d: 'Si anotas el teléfono, el sistema te avisa cuándo mandarle WhatsApp para su próximo lavado.' },
+      { el: '#lavForm [type="submit"]', t: 'Guardar', d: 'Al guardar se suma a los ingresos del día y a la caja.' },
+    ],
+    citas: [
+      { el: '#penList', t: 'Por confirmar', d: 'Las citas nuevas que agendaron en la página. Toca "Confirmar" y se abre WhatsApp con el mensaje listo para el cliente.' },
+      { el: '.datebar', t: 'Elige el día', d: 'Muévete entre días con las flechas o el calendario. "Hoy" te regresa al día de hoy.' },
+      { el: ['#citasList', '.datebar + .card'], t: 'Agenda del día', d: 'Cuando llegue el cliente toca "Atender" para registrar el lavado. Si no llegó, márcalo como "No vino".' },
+      { el: '#nuevaCita', t: 'Cita por teléfono', d: 'Si alguien te pide una cita por llamada o en persona, anótala aquí.' },
+    ],
+    ventas: [
+      { el: '#vf', t: 'Vender productos', d: 'Aromatizantes, microfibras y lo que vendas aparte del lavado. Elige el producto y la cantidad.' },
+      { el: '#vt', t: 'Total', d: 'Se calcula solo. Al guardar se descuenta del inventario y se suma a la caja.' },
+    ],
+    clientes: [
+      { el: '.tiles', t: 'Tus clientes', d: 'Cuántos clientes tienes anotados, a cuántos toca recordar y la calificación que te dejan.' },
+      { el: '.main .card', t: 'Toca recordar', d: '"Enviar recordatorio" abre WhatsApp con el mensaje listo; solo dale enviar. Así regresan a lavar su auto.' },
+      { el: '#nuevoRec', t: 'Anotar cliente', d: 'También se anotan solos cuando escanean el QR de la lona o cuando registras un lavado con teléfono.' },
+    ],
+    historial: [
+      { el: '#hf', t: 'Buscar lavados', d: 'Filtra por fechas, placas, cliente o empleado para encontrar cualquier lavado anterior.' },
+      { el: '#csv', t: 'Descargar', d: 'Baja la lista en un archivo que se abre en Excel.' },
+    ],
+    inventario: [
+      { el: '.main .seg', t: 'Productos e insumos', d: 'Productos: lo que vendes. Insumos: lo que gastas al lavar (shampoo, cera, espuma).' },
+      { el: '#nuevo', t: 'Agregar', d: 'Da de alta un producto o insumo con su precio y la cantidad mínima.' },
+      { el: '.main .list', t: 'Existencias', d: 'Cuando algo baja del mínimo se marca para que lo vuelvas a comprar.' },
+    ],
+    caja: [
+      { el: '.datebar', t: 'Caja del día', d: 'Elige el día que quieres revisar.' },
+      { el: '.main .tiles', t: 'Lo que entró', d: 'Lavados, ventas y gastos del día, separados por forma de pago.' },
+      { el: '#nuevoGasto', t: 'Gastos', d: 'Anota lo que se pagó con dinero de la caja: jabón, garrafones, comida, etc.' },
+      { el: '#corte', t: 'Corte de caja', d: 'Al cerrar, cuenta el efectivo y escríbelo. El sistema te dice cuánto debería haber y si sobra o falta.' },
+    ],
+    reportes: [
+      { el: '.main .seg', t: 'Periodo', d: 'Elige la semana, el mes o las fechas que quieras revisar.' },
+      { el: '.main .tiles', t: 'Resumen', d: 'Ingresos, autos lavados, ventas, gastos y lo que queda libre.' },
+      { el: '#chart', t: 'Gráfica', d: 'Cómo se movieron los ingresos día por día. Puedes verla como tabla.' },
+      { el: '#rcsv', t: 'Descargar', d: 'Baja el reporte para abrirlo en Excel.' },
+    ],
+    empleados: [
+      { el: '#nuevoEmp', t: 'Empleados', d: 'Da de alta a tu equipo. Cada uno entra con su propio correo y solo ve lo que le toca.' },
+    ],
+    horarios: [
+      { el: '.main .view-head', t: 'Horarios', d: 'Los turnos de cada día. Toca un día para cambiarlo.' },
+    ],
+    ajustes: [
+      { el: '#af', t: 'Citas en línea', d: 'Los días y horas en que los clientes pueden agendar desde la página, y cuántos autos atiendes a la vez.' },
+      { el: '#nuevoServ', t: 'Servicios y precios', d: 'Lo que cambies aquí se actualiza también en la página de agendar.' },
+    ],
+  };
+  const tourVisto = v => { try { return localStorage.getItem('guia825:' + v) === '1'; } catch (e) { return true; } };
+  const tourMarcar = v => { try { localStorage.setItem('guia825:' + v, '1'); } catch (e) { /* sin memoria */ } };
+  const visible = el => { if (!el) return false; const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'; };
+  const buscar = sel => {
+    for (const s of [].concat(sel)) {
+      let el = document.querySelector(s);
+      if (el && /^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName)) el = el.closest('.field') || el;
+      if (visible(el)) return el;
+    }
+    return null;
+  };
+  function guia(view, manual) {
+    const all = TOURS[view]; if (!all || document.querySelector('.tour')) return;
+    const steps = all.filter(s => !s.el || buscar(s.el));
+    if (!steps.length) { if (manual) toast('Esta sección no tiene guía'); return; }
+    let i = 0;
+    const ov = document.createElement('div');
+    ov.className = 'tour'; ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true'); ov.setAttribute('aria-label', 'Cómo funciona');
+    ov.innerHTML = `<div class="tour__spot"></div><div class="tour__card"><p class="tour__step"></p><h3 class="tour__t"></h3><p class="tour__d"></p>
+      <div class="tour__nav"><button type="button" class="tour__skip">Saltar</button><span class="tour__sp"></span>
+      <button type="button" class="btn btn--sm btn--glass tour__prev">Atrás</button><button type="button" class="btn btn--sm tour__next">Siguiente</button></div></div>`;
+    document.body.appendChild(ov);
+    const spot = $('.tour__spot', ov), card = $('.tour__card', ov);
+    const place = () => {
+      const s = steps[i], el = s.el && buscar(s.el);
+      card.style.removeProperty('top'); card.style.removeProperty('left');
+      if (!el) { ov.classList.add('tour--center'); return; }
+      ov.classList.remove('tour--center');
+      const r = el.getBoundingClientRect(), pad = 6, W = innerWidth, H = innerHeight;
+      Object.assign(spot.style, { top: r.top - pad + 'px', left: r.left - pad + 'px', width: r.width + pad * 2 + 'px', height: r.height + pad * 2 + 'px' });
+      const cw = card.offsetWidth, ch = card.offsetHeight, m = 12;
+      let top = r.bottom + pad + m;
+      if (top + ch > H - m) top = r.top - pad - m - ch;
+      if (top < m) top = Math.max(m, Math.min(H - ch - m, r.top + 20));
+      let left = Math.min(Math.max(m, r.left + r.width / 2 - cw / 2), W - cw - m);
+      card.style.top = top + 'px'; card.style.left = left + 'px';
+    };
+    const show = () => {
+      const s = steps[i], el = s.el && buscar(s.el);
+      $('.tour__step', ov).textContent = `Paso ${i + 1} de ${steps.length}`;
+      $('.tour__t', ov).textContent = s.t; $('.tour__d', ov).textContent = s.d;
+      $('.tour__prev', ov).hidden = i === 0;
+      $('.tour__next', ov).textContent = i === steps.length - 1 ? 'Entendido' : 'Siguiente';
+      if (el) {
+        const tb = el.closest('.tabs');
+        if (tb && tb.scrollWidth > tb.clientWidth) tb.scrollLeft = el.offsetLeft - tb.clientWidth / 2 + el.offsetWidth / 2;
+        const r = el.getBoundingClientRect();
+        if (!el.closest('.tabs, .topbar') && (r.top < 80 || r.bottom > innerHeight - 100)) el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+      }
+      place(); $('.tour__next', ov).focus({ preventScroll: true });
+    };
+    const close = () => { tourMarcar(view); ov.remove(); removeEventListener('resize', place); removeEventListener('scroll', place, true); document.removeEventListener('keydown', key); };
+    const next = () => { if (i < steps.length - 1) { i++; show(); } else close(); };
+    const prev = () => { if (i > 0) { i--; show(); } };
+    const key = e => { if (e.key === 'Escape') close(); else if (e.key === 'ArrowRight') next(); else if (e.key === 'ArrowLeft') prev(); };
+    $('.tour__next', ov).addEventListener('click', next);
+    $('.tour__prev', ov).addEventListener('click', prev);
+    $('.tour__skip', ov).addEventListener('click', close);
+    addEventListener('resize', place); addEventListener('scroll', place, true); document.addEventListener('keydown', key);
+    show();
+  }
+  const guiaAuto = view => { if (!tourVisto(view) && !document.querySelector('.sheet')) setTimeout(() => guia(view), 350); };
+  $$('[data-action="guia"]').forEach(b => b.addEventListener('click', () => guia(S.view, true)));
+
   // ---------- Aviso de citas nuevas de la página ----------
   let pendPrev = null;
   const beep = () => { try {
@@ -206,7 +336,7 @@
     pendPrev = new Set(data.map(c => c.id));
     if (nueva) {
       toast(`📅 Nueva cita: ${nueva.cliente_nombre} · ${fmtDay(nueva.fecha)} ${fmtTime(nueva.hora)}`); beep();
-      if (['hoy', 'citas'].includes(S.view) && !document.querySelector('.sheet')) go(S.view, S.arg);
+      if (['hoy', 'citas'].includes(S.view) && !document.querySelector('.sheet, .tour')) go(S.view, S.arg);
     }
   }
   document.addEventListener('visibilitychange', () => { if (!document.hidden) vigilarCitas(); });
@@ -243,7 +373,7 @@
     const fresh = main.cloneNode(false); main.replaceWith(fresh); main = fresh;
     main.innerHTML = '<p class="empty">Cargando…</p>';
     window.scrollTo(0, 0);
-    VIEWS[view](arg).then(() => countUp(main)).catch(fail);
+    VIEWS[view](arg).then(() => { countUp(main); guiaAuto(view); }).catch(fail);
   }
   $$('.tabs [data-view], .topnav [data-view]').forEach(b => b.addEventListener('click', () => go(b.dataset.view)));
   $$('[data-go-view]').forEach(b => b.addEventListener('click', () => go(b.dataset.goView)));
