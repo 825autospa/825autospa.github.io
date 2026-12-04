@@ -5,8 +5,8 @@
 // Nunca pongas aquí la "service_role key" ni la contraseña de la base.
 // =========================================================
 window.APP_CONFIG = {
-  SUPABASE_URL: '',        // p. ej. 'https://xxxxxxxx.supabase.co'
-  SUPABASE_ANON_KEY: '',   // "anon public" / "publishable" key del proyecto
+  SUPABASE_URL: 'https://uipvpoimnzlyaxqubmpy.supabase.co',      // p. ej. 'https://xxxxxxxx.supabase.co'
+  SUPABASE_ANON_KEY: 'sb_publishable__WogrmpxyLn2r1RoIbBExg_44loUbUf',   // "anon public" / "publishable" key del proyecto
   WHATSAPP: '522215689753',
   ZONA: 'America/Mexico_City',
 };

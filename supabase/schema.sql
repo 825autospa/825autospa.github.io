@@ -356,3 +356,150 @@ grant execute on function public.cuentas_pendientes() to authenticated;
 --   insert into public.empleados (user_id, nombre, rol)
 --   select id, 'Freddy', 'admin' from auth.users where email = 'CORREO_DE_FREDDY';
 -- =========================================================
+
+-- =========================================================
+-- Inventario y caja: productos a la venta, insumos, gastos y cortes
+-- =========================================================
+
+-- ---------- Productos que se venden al cliente (aromatizantes, microfibras…) ----------
+create table public.productos (
+  id           smallint generated always as identity primary key,
+  nombre       text not null unique check (char_length(nombre) between 2 and 80),
+  precio       numeric(10,2) not null default 0 check (precio >= 0),
+  costo        numeric(10,2) check (costo >= 0),                 -- lo que le cuesta al negocio
+  stock        integer not null default 0,
+  stock_minimo integer not null default 0 check (stock_minimo >= 0),
+  activo       boolean not null default true
+);
+
+-- ---------- Ventas de productos ----------
+create table public.ventas (
+  id            bigint generated always as identity primary key,
+  fecha         timestamptz not null default now(),
+  producto_id   smallint not null references public.productos (id),
+  cantidad      integer not null check (cantidad between 1 and 999),
+  precio_unit   numeric(10,2) not null check (precio_unit >= 0),
+  total         numeric(10,2) generated always as (cantidad * precio_unit) stored,
+  forma_pago    text not null default 'efectivo' check (forma_pago in ('efectivo', 'tarjeta', 'transferencia')),
+  empleado_id   uuid references public.empleados (id) on delete set null,
+  registrado_por uuid default auth.uid() references auth.users (id) on delete set null
+);
+create index ventas_fecha_idx on public.ventas (fecha);
+
+-- ---------- Insumos (jabón, cera, shampoo, microfibras de trabajo…) ----------
+create table public.insumos (
+  id           smallint generated always as identity primary key,
+  nombre       text not null unique check (char_length(nombre) between 2 and 80),
+  unidad       text not null default 'pieza' check (char_length(unidad) between 1 and 20),   -- litro, galón, pieza, kg
+  stock        numeric(10,2) not null default 0,
+  stock_minimo numeric(10,2) not null default 0 check (stock_minimo >= 0),
+  costo_unit   numeric(10,2) check (costo_unit >= 0),
+  activo       boolean not null default true
+);
+
+-- Entradas (compras) y salidas (uso) de insumos
+create table public.insumos_mov (
+  id            bigint generated always as identity primary key,
+  fecha         timestamptz not null default now(),
+  insumo_id     smallint not null references public.insumos (id) on delete cascade,
+  tipo          text not null check (tipo in ('entrada', 'salida')),
+  cantidad      numeric(10,2) not null check (cantidad > 0),
+  costo_total   numeric(10,2) check (costo_total >= 0),           -- solo en compras
+  notas         text check (char_length(notas) <= 200),
+  registrado_por uuid default auth.uid() references auth.users (id) on delete set null
+);
+create index insumos_mov_fecha_idx on public.insumos_mov (fecha);
+
+-- ---------- Gastos (salidas de dinero: compras, sueldos, luz, agua…) ----------
+create table public.gastos (
+  id            bigint generated always as identity primary key,
+  fecha         timestamptz not null default now(),
+  concepto      text not null check (char_length(concepto) between 2 and 120),
+  categoria     text not null default 'otro' check (categoria in ('insumos', 'sueldos', 'servicios', 'renta', 'otro')),
+  monto         numeric(10,2) not null check (monto > 0 and monto <= 1000000),
+  forma_pago    text not null default 'efectivo' check (forma_pago in ('efectivo', 'tarjeta', 'transferencia')),
+  registrado_por uuid default auth.uid() references auth.users (id) on delete set null
+);
+create index gastos_fecha_idx on public.gastos (fecha);
+
+-- ---------- Cortes de caja (uno por día) ----------
+create table public.cortes (
+  id                bigint generated always as identity primary key,
+  fecha             date not null unique,
+  creado            timestamptz not null default now(),
+  fondo_inicial     numeric(10,2) not null default 0 check (fondo_inicial >= 0),
+  lavados_total     numeric(10,2) not null default 0,
+  ventas_total      numeric(10,2) not null default 0,
+  gastos_total      numeric(10,2) not null default 0,
+  tarjeta           numeric(10,2) not null default 0,
+  transferencia     numeric(10,2) not null default 0,
+  efectivo_esperado numeric(10,2) not null,                       -- fondo + entradas en efectivo − gastos en efectivo
+  efectivo_contado  numeric(10,2) not null check (efectivo_contado >= 0),
+  diferencia        numeric(10,2) generated always as (efectivo_contado - efectivo_esperado) stored,
+  notas             text check (char_length(notas) <= 500),
+  cerrado_por       uuid default auth.uid() references auth.users (id) on delete set null
+);
+
+-- Stock automático: vender descuenta, borrar la venta regresa
+create or replace function public.ventas_stock()
+returns trigger language plpgsql security definer set search_path = public
+as $$
+begin
+  if tg_op = 'INSERT' then
+    update public.productos set stock = stock - new.cantidad where id = new.producto_id;
+    return new;
+  end if;
+  update public.productos set stock = stock + old.cantidad where id = old.producto_id;
+  return old;
+end $$;
+create trigger ventas_stock after insert or delete on public.ventas
+  for each row execute function public.ventas_stock();
+
+-- Stock automático de insumos con cada entrada o salida
+create or replace function public.insumos_stock()
+returns trigger language plpgsql security definer set search_path = public
+as $$
+begin
+  if tg_op = 'INSERT' then
+    update public.insumos set stock = stock + (case when new.tipo = 'entrada' then new.cantidad else -new.cantidad end)
+     where id = new.insumo_id;
+    return new;
+  end if;
+  update public.insumos set stock = stock - (case when old.tipo = 'entrada' then old.cantidad else -old.cantidad end)
+   where id = old.insumo_id;
+  return old;
+end $$;
+create trigger insumos_stock after insert or delete on public.insumos_mov
+  for each row execute function public.insumos_stock();
+
+-- Seguridad
+alter table public.productos   enable row level security;
+alter table public.ventas      enable row level security;
+alter table public.insumos     enable row level security;
+alter table public.insumos_mov enable row level security;
+alter table public.gastos      enable row level security;
+alter table public.cortes      enable row level security;
+
+-- Productos e insumos: el personal los ve; admin da de alta y cambia precios
+create policy productos_leer on public.productos for select to authenticated using (public.es_personal());
+create policy productos_admin on public.productos for all to authenticated using (public.es_admin()) with check (public.es_admin());
+create policy insumos_leer on public.insumos for select to authenticated using (public.es_personal());
+create policy insumos_admin on public.insumos for all to authenticated using (public.es_admin()) with check (public.es_admin());
+
+-- Ventas: el personal vende y ve las suyas; admin ve todo y borra
+create policy ventas_crear on public.ventas for insert to authenticated with check (public.es_personal());
+create policy ventas_leer on public.ventas for select to authenticated
+  using (public.es_admin() or (public.es_personal() and (empleado_id = (public.mi_empleado()).id or registrado_por = auth.uid())));
+create policy ventas_admin_del on public.ventas for delete to authenticated using (public.es_admin());
+
+-- Movimientos de insumos: el personal registra uso (salida); admin registra compras y borra
+create policy insumos_mov_crear on public.insumos_mov for insert to authenticated
+  with check (public.es_admin() or (public.es_personal() and tipo = 'salida'));
+create policy insumos_mov_leer on public.insumos_mov for select to authenticated using (public.es_personal());
+create policy insumos_mov_admin_del on public.insumos_mov for delete to authenticated using (public.es_admin());
+
+-- Gastos y cortes: solo el administrador
+create policy gastos_admin on public.gastos for all to authenticated using (public.es_admin()) with check (public.es_admin());
+create policy cortes_admin on public.cortes for all to authenticated using (public.es_admin()) with check (public.es_admin());
+
+revoke all on public.productos, public.ventas, public.insumos, public.insumos_mov, public.gastos, public.cortes from anon;

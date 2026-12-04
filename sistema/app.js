@@ -187,7 +187,7 @@
   // Navegación
   // =========================================================
   const VIEWS = {};
-  const ADMIN_ONLY = ['reportes', 'empleados', 'ajustes'];
+  const ADMIN_ONLY = ['reportes', 'empleados', 'ajustes', 'caja'];
   function go(view, arg) {
     if (!VIEWS[view] || (ADMIN_ONLY.includes(view) && !S.isAdmin)) view = 'hoy';
     S.view = view; S.arg = arg;
@@ -245,12 +245,14 @@
   // =========================================================
   VIEWS.hoy = async () => {
     const hoy = ymd();
-    const [ci, la, ho, rec] = await Promise.all([
+    const [ci, la, ho, rec, ven] = await Promise.all([
       db.from('citas').select('*, servicios(nombre)').eq('fecha', hoy).order('hora'),
       db.from('lavados').select('*').gte('fecha', dayStart(hoy)).lt('fecha', dayStart(addDays(hoy, 1))).order('fecha', { ascending: false }),
       db.from('horarios').select('*').eq('empleado_id', S.me.id).eq('dia_semana', new Date(hoy + 'T12:00:00').getDay()).maybeSingle(),
       db.from('recordatorios').select('proximo,ultimo_aviso').eq('activo', true).lte('proximo', hoy),
+      db.from('ventas').select('total').gte('fecha', dayStart(hoy)).lt('fecha', dayStart(addDays(hoy, 1))),
     ]);
+    const vendido = (ven.data || []).reduce((s, v) => s + Number(v.total), 0);
     const porAvisar = (rec.data || []).filter(tocaAvisar).length;
     if (ci.error) throw ci.error; if (la.error) throw la.error;
     const citas = ci.data, lavados = la.data;
@@ -261,7 +263,7 @@
       <div class="view-head"><h1>Hoy</h1><span class="muted">${fmtDay(hoy)}</span></div>
       <div class="tiles">
         <div class="tile"><small>${S.isAdmin ? 'Autos lavados' : 'Tus lavados'}</small><strong>${lavados.length}</strong></div>
-        <div class="tile"><small>${S.isAdmin ? 'Ingresos' : 'Cobrado por ti'}</small><strong>${money(total)}</strong></div>
+        <div class="tile"><small>${S.isAdmin ? 'Ingresos' : 'Cobrado por ti'}</small><strong>${money(total + vendido)}</strong>${vendido ? `<em>${money(vendido)} en productos</em>` : ''}</div>
         <div class="tile"><small>Citas por atender</small><strong>${activas.length}</strong><em>${activas[0] ? 'Próxima ' + fmtTime(activas[0].hora) : 'Sin pendientes'}</em></div>
         <div class="tile"><small>Tu turno</small><strong style="font-size:1.2rem">${turno}</strong></div>
       </div>
@@ -521,6 +523,272 @@
   };
 
   // =========================================================
+  // VENTAS de productos
+  // =========================================================
+  const loadProductos = async () => { const { data, error } = await db.from('productos').select('*').order('nombre'); if (error) throw error; return data; };
+  VIEWS.ventas = async () => {
+    const hoy = ymd();
+    const [prods, vs] = await Promise.all([
+      loadProductos(),
+      db.from('ventas').select('*, productos(nombre)').gte('fecha', dayStart(hoy)).lt('fecha', dayStart(addDays(hoy, 1))).order('fecha', { ascending: false }),
+    ]);
+    if (vs.error) throw vs.error;
+    const activos = prods.filter(p => p.activo), ventas = vs.data;
+    const total = ventas.reduce((s, v) => s + Number(v.total), 0);
+    main.innerHTML = `
+      <div class="view-head"><h1>Vender producto</h1></div>
+      ${activos.length ? `<form class="card" id="vf">
+        <label class="field"><span>Producto</span><select name="producto_id" required>${activos.map(p => `<option value="${p.id}">${esc(p.nombre)} · ${money(p.precio)} · quedan ${p.stock}</option>`).join('')}</select></label>
+        <div class="grid2">
+          <label class="field"><span>Cantidad</span><input name="cantidad" type="number" inputmode="numeric" min="1" max="999" value="1" required></label>
+          <label class="field"><span>Precio c/u ($)</span><input name="precio" type="number" inputmode="decimal" min="0" step="1" required></label>
+        </div>
+        <label class="field"><span>Forma de pago</span></label>${chips('forma_pago', PAGOS, 'efectivo')}
+        <label class="field"><span>Lo vendió</span><select name="empleado_id">${empOptions(S.me.id)}</select></label>
+        <p class="tile" style="margin:0 0 14px"><small>Total</small><strong id="vt">$0</strong></p>
+        <button class="btn btn--block" type="submit">Guardar venta</button>
+      </form>` : `<section class="card"><p class="empty">No hay productos dados de alta.${S.isAdmin ? ' Agrégalos en Inventario.' : ''}</p></section>`}
+      <section class="card"><h2>${S.isAdmin ? 'Ventas de hoy' : 'Tus ventas de hoy'} · ${money(total)}</h2>
+        ${ventas.length ? `<ul class="list">${ventas.map(v => `<li class="item" data-v="${v.id}">
+          <span class="item__time">${new Date(v.fecha).toLocaleTimeString('es-MX', { timeZone: C.ZONA, hour: 'numeric', minute: '2-digit' })}</span>
+          <div class="item__main"><strong>${v.cantidad} × ${esc(v.productos?.nombre || '—')}</strong><small>${PAGOS[v.forma_pago]} · ${esc(empName(v.empleado_id))}</small></div>
+          <div class="item__side">${money(v.total)}</div>
+          ${S.isAdmin ? '<div class="item__actions"><button type="button" class="btn btn--sm btn--danger" data-del>Borrar</button></div>' : ''}</li>`).join('')}</ul>` : '<p class="empty">Sin ventas hoy.</p>'}</section>`;
+    const f = $('#vf');
+    if (f) {
+      wireChips(f);
+      const sel = () => activos.find(p => p.id === Number(f.producto_id.value));
+      const calc = () => { $('#vt').textContent = money((Number(f.cantidad.value) || 0) * (Number(f.precio.value) || 0)); };
+      const pick = () => { f.precio.value = sel()?.precio ?? ''; calc(); };
+      f.producto_id.addEventListener('change', pick); f.cantidad.addEventListener('input', calc); f.precio.addEventListener('input', calc); pick();
+      f.addEventListener('submit', async e => {
+        e.preventDefault();
+        const p = sel(), cant = Number(f.cantidad.value);
+        if (p && cant > p.stock && !f.dataset.ok) { f.dataset.ok = '1'; toast(`Solo quedan ${p.stock} en inventario. Toca guardar otra vez si de verdad hay.`, 'error'); return; }
+        const btn = $('[type=submit]', f); btn.disabled = true;
+        const { error } = await db.from('ventas').insert({ producto_id: p.id, cantidad: cant, precio_unit: Number(f.precio.value), forma_pago: f.forma_pago.value, empleado_id: f.empleado_id.value || null });
+        btn.disabled = false;
+        if (error) return fail(error);
+        toast(`Venta guardada · ${money(cant * Number(f.precio.value))}`); go('ventas');
+      });
+    }
+    main.addEventListener('click', e => {
+      const b = e.target.closest('[data-del]'); if (!b) return;
+      const id = Number(b.closest('[data-v]').dataset.v);
+      confirmTwice(b, async () => { const { error } = await db.from('ventas').delete().eq('id', id); if (error) return fail(error); toast('Venta borrada; el producto regresó al inventario'); go('ventas'); });
+    });
+  };
+
+  // =========================================================
+  // INVENTARIO: productos a la venta e insumos
+  // =========================================================
+  const num = n => Number(n).toLocaleString('es-MX', { maximumFractionDigits: 2 });
+  VIEWS.inventario = async (tab = 'productos') => {
+    const [prods, ins, mov] = await Promise.all([
+      loadProductos(),
+      db.from('insumos').select('*').order('nombre'),
+      db.from('insumos_mov').select('*, insumos(nombre,unidad)').order('fecha', { ascending: false }).limit(30),
+    ]);
+    if (ins.error) throw ins.error; if (mov.error) throw mov.error;
+    const bajo = x => x.activo && Number(x.stock) <= Number(x.stock_minimo);
+    const nBajo = prods.filter(bajo).length + ins.data.filter(bajo).length;
+    const stockBadge = x => bajo(x) ? ' <span class="badge badge--bajo">Bajo</span>' : '';
+    main.innerHTML = `
+      <div class="view-head"><h1>Inventario</h1>${S.isAdmin ? `<button class="btn btn--sm" type="button" id="nuevo">+ ${tab === 'productos' ? 'Producto' : 'Insumo'}</button>` : ''}</div>
+      <div class="seg" role="group" style="margin-bottom:12px"><button type="button" data-tab="productos" aria-pressed="${tab === 'productos'}">Productos a la venta</button><button type="button" data-tab="insumos" aria-pressed="${tab === 'insumos'}">Insumos</button></div>
+      ${nBajo ? `<p class="card" style="padding:12px 14px">⚠️ ${nBajo} ${nBajo === 1 ? 'artículo está' : 'artículos están'} por acabarse.</p>` : ''}
+      ${tab === 'productos' ? `<section class="card">${prods.length ? `<div class="table-wrap"><table><thead><tr><th>Producto</th><th class="num">Precio</th>${S.isAdmin ? '<th class="num">Costo</th>' : ''}<th class="num">Quedan</th>${S.isAdmin ? '<th></th>' : ''}</tr></thead><tbody>
+        ${prods.map(p => `<tr data-p="${p.id}" ${p.activo ? '' : 'style="opacity:.5"'}><td style="white-space:normal">${esc(p.nombre)}${stockBadge(p)}</td><td class="num">${money(p.precio)}</td>
+          ${S.isAdmin ? `<td class="num">${money(p.costo)}</td>` : ''}<td class="num">${p.stock}</td>
+          ${S.isAdmin ? '<td><button class="btn btn--sm btn--glass" type="button" data-edit>Editar</button></td>' : ''}</tr>`).join('')}</tbody></table></div>`
+        : '<p class="empty">Aún no hay productos.</p>'}</section>`
+      : `<section class="card">${ins.data.length ? `<ul class="list">${ins.data.filter(i => i.activo || S.isAdmin).map(i => `<li class="item" data-i="${i.id}" ${i.activo ? '' : 'style="opacity:.5"'}>
+          <span class="item__time">${num(i.stock)}</span>
+          <div class="item__main"><strong>${esc(i.nombre)}${stockBadge(i)}</strong><small>${esc(i.unidad)} · mínimo ${num(i.stock_minimo)}${S.isAdmin && i.costo_unit != null ? ' · ' + money(i.costo_unit) + ' c/u' : ''}</small></div>
+          <div class="item__side"></div>
+          <div class="item__actions"><button type="button" class="btn btn--sm btn--glass" data-mov="salida">− Usé</button>
+            ${S.isAdmin ? '<button type="button" class="btn btn--sm btn--glass" data-mov="entrada">+ Compré</button><button type="button" class="btn btn--sm btn--glass" data-edit>Editar</button>' : ''}</div></li>`).join('')}</ul>`
+        : '<p class="empty">Aún no hay insumos.</p>'}</section>
+        <section class="card"><h2>Últimos movimientos</h2>${mov.data.length ? `<ul class="list">${mov.data.map(m => `<li class="item">
+          <span class="item__time">${m.tipo === 'entrada' ? '+' : '−'}${num(m.cantidad)}</span>
+          <div class="item__main"><strong>${esc(m.insumos?.nombre || '—')}</strong><small>${fmtStamp(m.fecha)}${m.notas ? ' · ' + esc(m.notas) : ''}</small></div>
+          <div class="item__side">${m.costo_total != null ? money(m.costo_total) : ''}</div></li>`).join('')}</ul>` : '<p class="empty">Sin movimientos.</p>'}</section>`}`;
+
+    $$('[data-tab]', main).forEach(b => b.addEventListener('click', () => go('inventario', b.dataset.tab)));
+    const field = (label, name, val = '', attrs = '') => `<label class="field"><span>${label}</span><input name="${name}" value="${esc(val ?? '')}" ${attrs}></label>`;
+
+    // Alta / edición (admin)
+    const editar = (kind, x = {}) => {
+      const isP = kind === 'productos';
+      const { el, close } = sheet(x.id ? 'Editar ' + (isP ? 'producto' : 'insumo') : 'Nuevo ' + (isP ? 'producto' : 'insumo'), `<form>
+        ${field('Nombre', 'nombre', x.nombre, 'required minlength="2" maxlength="80"')}
+        ${isP ? `<div class="grid2">${field('Precio de venta ($)', 'precio', x.precio, 'type="number" min="0" step="1" required')}${field('Costo ($)', 'costo', x.costo, 'type="number" min="0" step="0.5"')}</div>`
+              : `<div class="grid2">${field('Unidad', 'unidad', x.unidad || 'litro', 'required maxlength="20" list="unidades"')}${field('Costo por unidad ($)', 'costo_unit', x.costo_unit, 'type="number" min="0" step="0.5"')}</div>
+                 <datalist id="unidades"><option value="litro"><option value="galón"><option value="pieza"><option value="kg"><option value="botella"></datalist>`}
+        <div class="grid2">${field(x.id ? 'Hay ahora (ajuste)' : 'Cuántos hay', 'stock', x.stock ?? 0, `type="number" ${isP ? 'step="1"' : 'step="0.01"'} required`)}${field('Avisar cuando queden', 'stock_minimo', x.stock_minimo ?? 0, 'type="number" min="0" step="1" required')}</div>
+        ${x.id ? `<label class="check" style="margin-bottom:14px"><input type="checkbox" name="activo" ${x.activo ? 'checked' : ''}> <span>Activo</span></label>` : ''}
+        <button class="btn btn--block">Guardar</button></form>`);
+      $('form', el).addEventListener('submit', async e => {
+        e.preventDefault(); const f = e.target; const n = v => v === '' ? null : Number(v);
+        const row = isP ? { nombre: f.nombre.value.trim(), precio: Number(f.precio.value), costo: n(f.costo.value), stock: Math.round(Number(f.stock.value)), stock_minimo: Number(f.stock_minimo.value) }
+                        : { nombre: f.nombre.value.trim(), unidad: f.unidad.value.trim(), costo_unit: n(f.costo_unit.value), stock: Number(f.stock.value), stock_minimo: Number(f.stock_minimo.value) };
+        if (x.id) row.activo = f.activo.checked;
+        const q = x.id ? db.from(kind).update(row).eq('id', x.id) : db.from(kind).insert(row);
+        const { error } = await q; if (error) return fail(error);
+        close(); toast('Guardado'); go('inventario', kind);
+      });
+    };
+    $('#nuevo')?.addEventListener('click', () => editar(tab));
+
+    // Uso o compra de insumos
+    const movimiento = (i, tipo) => {
+      const { el, close } = sheet(`${tipo === 'entrada' ? 'Compré' : 'Usé'}: ${i.nombre}`, `<form>
+        ${field(`Cantidad (${esc(i.unidad)})`, 'cantidad', '', 'type="number" min="0.01" step="0.01" required inputmode="decimal"')}
+        ${tipo === 'entrada' ? `${field('Cuánto costó en total ($)', 'costo', '', 'type="number" min="0" step="0.5" inputmode="decimal"')}
+          <label class="check" style="margin-bottom:14px"><input type="checkbox" name="gasto" checked> <span>Anotarlo también como gasto de hoy (en efectivo)</span></label>` : ''}
+        ${field('Nota (opcional)', 'notas', '', 'maxlength="200"')}
+        <button class="btn btn--block">Guardar</button></form>`);
+      $('form', el).addEventListener('submit', async e => {
+        e.preventDefault(); const f = e.target;
+        const cant = Number(f.cantidad.value), costo = f.costo && f.costo.value !== '' ? Number(f.costo.value) : null;
+        const { error } = await db.from('insumos_mov').insert({ insumo_id: i.id, tipo, cantidad: cant, costo_total: costo, notas: f.notas.value.trim() || null });
+        if (error) return fail(error);
+        if (tipo === 'entrada' && costo) {
+          await db.from('insumos').update({ costo_unit: Math.round(costo / cant * 100) / 100 }).eq('id', i.id);
+          if (f.gasto.checked) { const g = await db.from('gastos').insert({ concepto: `Compra: ${i.nombre} (${num(cant)} ${i.unidad})`, categoria: 'insumos', monto: costo }); if (g.error) fail(g.error); }
+        }
+        close(); toast('Guardado'); go('inventario', 'insumos');
+      });
+    };
+    main.addEventListener('click', e => {
+      const b = e.target.closest('[data-edit], [data-mov]'); if (!b) return;
+      const pr = b.closest('[data-p]'), ir = b.closest('[data-i]');
+      if (pr) return editar('productos', prods.find(p => p.id === Number(pr.dataset.p)));
+      const i = ins.data.find(x => x.id === Number(ir.dataset.i));
+      b.dataset.edit !== undefined ? editar('insumos', i) : movimiento(i, b.dataset.mov);
+    });
+  };
+
+  // =========================================================
+  // CAJA (admin): entradas del día, gastos y corte de caja
+  // =========================================================
+  const CATEGORIAS = { insumos: 'Insumos', sueldos: 'Sueldos', servicios: 'Luz, agua, gas', renta: 'Renta', otro: 'Otro' };
+  VIEWS.caja = async (fecha = ymd()) => {
+    const d0 = dayStart(fecha), d1 = dayStart(addDays(fecha, 1));
+    const [la, ve, ga, co, hist] = await Promise.all([
+      db.from('lavados').select('monto,forma_pago').gte('fecha', d0).lt('fecha', d1).limit(5000),
+      db.from('ventas').select('total,forma_pago').gte('fecha', d0).lt('fecha', d1).limit(5000),
+      db.from('gastos').select('*').gte('fecha', d0).lt('fecha', d1).order('fecha'),
+      db.from('cortes').select('*').eq('fecha', fecha).maybeSingle(),
+      db.from('cortes').select('fecha,fondo_inicial,efectivo_contado,diferencia,lavados_total,ventas_total,gastos_total').order('fecha', { ascending: false }).limit(15),
+    ]);
+    for (const r of [la, ve, ga, co, hist]) if (r.error) throw r.error;
+    const sumBy = (rows, key, pago) => rows.filter(r => !pago || r.forma_pago === pago).reduce((s, r) => s + Number(r[key]), 0);
+    const L = la.data, V = ve.data, G = ga.data, corte = co.data;
+    const tot = { lav: sumBy(L, 'monto'), ven: sumBy(V, 'total'), gas: sumBy(G, 'monto') };
+    const porPago = Object.keys(PAGOS).map(k => ({ k, lav: sumBy(L, 'monto', k), ven: sumBy(V, 'total', k), gas: sumBy(G, 'monto', k) }));
+    const efe = porPago[0];   // efectivo
+    const ayer = hist.data.find(h => h.fecha < fecha);
+    main.innerHTML = `
+      <div class="view-head"><h1>Caja</h1></div>
+      <div class="datebar">
+        <button class="icon-btn" type="button" data-shift="-1" aria-label="Día anterior"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
+        <input type="date" value="${fecha}" aria-label="Fecha">
+        <button class="icon-btn" type="button" data-shift="1" aria-label="Día siguiente"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
+        <button class="btn btn--sm btn--glass" type="button" data-shift="0">Hoy</button>
+      </div>
+      <div class="tiles">
+        <div class="tile"><small>Lavados</small><strong>${money(tot.lav)}</strong><em>${L.length} autos</em></div>
+        <div class="tile"><small>Productos</small><strong>${money(tot.ven)}</strong><em>${V.length} ventas</em></div>
+        <div class="tile"><small>Gastos</small><strong>${money(tot.gas)}</strong></div>
+        <div class="tile"><small>Queda del día</small><strong>${money(tot.lav + tot.ven - tot.gas)}</strong></div>
+      </div>
+      <section class="card"><h2>Por forma de pago</h2><div class="table-wrap"><table><thead><tr><th></th><th class="num">Lavados</th><th class="num">Productos</th><th class="num">Gastos</th><th class="num">Neto</th></tr></thead><tbody>
+        ${porPago.map(p => `<tr><td>${PAGOS[p.k]}</td><td class="num">${money(p.lav)}</td><td class="num">${money(p.ven)}</td><td class="num">${money(p.gas)}</td><td class="num"><strong>${money(p.lav + p.ven - p.gas)}</strong></td></tr>`).join('')}
+      </tbody></table></div></section>
+
+      <section class="card"><div class="view-head" style="margin-bottom:8px"><h2 style="margin:0">Gastos</h2><button class="btn btn--sm" type="button" id="nuevoGasto">+ Gasto</button></div>
+        ${G.length ? `<ul class="list">${G.map(g => `<li class="item" data-g="${g.id}">
+          <span class="item__time">${new Date(g.fecha).toLocaleTimeString('es-MX', { timeZone: C.ZONA, hour: 'numeric', minute: '2-digit' })}</span>
+          <div class="item__main"><strong>${esc(g.concepto)}</strong><small>${CATEGORIAS[g.categoria]} · ${PAGOS[g.forma_pago]}</small></div>
+          <div class="item__side">${money(g.monto)}</div>
+          <div class="item__actions"><button type="button" class="btn btn--sm btn--danger" data-del>Borrar</button></div></li>`).join('')}</ul>` : '<p class="empty">Sin gastos este día.</p>'}</section>
+
+      <section class="card" id="corte"><h2>Corte de caja</h2>
+        ${corte ? `
+          <div class="tiles" style="margin-bottom:10px">
+            <div class="tile"><small>Debía haber</small><strong>${money(corte.efectivo_esperado)}</strong></div>
+            <div class="tile"><small>Se contó</small><strong>${money(corte.efectivo_contado)}</strong></div>
+            <div class="tile"><small>Diferencia</small><strong class="${Number(corte.diferencia) < 0 ? 'neg' : Number(corte.diferencia) > 0 ? 'pos' : ''}">${Number(corte.diferencia) > 0 ? '+' : ''}${money(corte.diferencia)}</strong><em>${Number(corte.diferencia) === 0 ? 'Cuadra exacto' : Number(corte.diferencia) < 0 ? 'Falta dinero' : 'Sobra dinero'}</em></div>
+          </div>
+          <p class="muted">Fondo inicial ${money(corte.fondo_inicial)} · cerrado ${fmtStamp(corte.creado)}${corte.notas ? ' · “' + esc(corte.notas) + '”' : ''}</p>
+          <button class="btn btn--sm btn--danger" type="button" id="reabrir">Rehacer corte</button>`
+        : `<form id="cf">
+          <p class="muted" style="margin-top:0">Efectivo que entró: ${money(efe.lav + efe.ven)} · gastos en efectivo: ${money(efe.gas)}</p>
+          <div class="grid2">
+            <label class="field"><span>Fondo inicial ($)</span><input name="fondo" type="number" min="0" step="1" inputmode="decimal" value="${ayer ? Number(ayer.fondo_inicial) : 0}" required></label>
+            <label class="field"><span>Efectivo contado ($)</span><input name="contado" type="number" min="0" step="0.5" inputmode="decimal" required placeholder="Lo que hay en la caja"></label>
+          </div>
+          <div class="tiles"><div class="tile"><small>Debe haber</small><strong id="esp">—</strong></div><div class="tile"><small>Diferencia</small><strong id="dif">—</strong></div></div>
+          <label class="field"><span>Notas</span><input name="notas" maxlength="500" placeholder="Ej. faltan $20 de cambio"></label>
+          <button class="btn btn--block" type="submit">Cerrar caja de ${fmtDay(fecha)}</button></form>`}
+      </section>
+
+      <section class="card"><h2>Cortes recientes</h2>${hist.data.length ? `<div class="table-wrap"><table><thead><tr><th>Día</th><th class="num">Entradas</th><th class="num">Gastos</th><th class="num">Contado</th><th class="num">Diferencia</th></tr></thead><tbody>
+        ${hist.data.map(h => `<tr data-day="${h.fecha}" style="cursor:pointer"><td>${fmtDay(h.fecha)}</td><td class="num">${money(Number(h.lavados_total) + Number(h.ventas_total))}</td><td class="num">${money(h.gastos_total)}</td><td class="num">${money(h.efectivo_contado)}</td>
+          <td class="num ${Number(h.diferencia) < 0 ? 'neg' : Number(h.diferencia) > 0 ? 'pos' : ''}">${Number(h.diferencia) > 0 ? '+' : ''}${money(h.diferencia)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="empty">Aún no hay cortes.</p>'}</section>`;
+
+    $$('[data-shift]', main).forEach(b => b.addEventListener('click', () => go('caja', b.dataset.shift === '0' ? ymd() : addDays(fecha, Number(b.dataset.shift)))));
+    $('.datebar input', main).addEventListener('change', e => e.target.value && go('caja', e.target.value));
+    $$('tr[data-day]', main).forEach(tr => tr.addEventListener('click', () => go('caja', tr.dataset.day)));
+
+    const cf = $('#cf');
+    if (cf) {
+      const esperado = () => (Number(cf.fondo.value) || 0) + efe.lav + efe.ven - efe.gas;
+      const calc = () => {
+        $('#esp').textContent = money(esperado());
+        if (cf.contado.value === '') { $('#dif').textContent = '—'; $('#dif').className = ''; return; }
+        const d = Number(cf.contado.value) - esperado();
+        $('#dif').textContent = (d > 0 ? '+' : '') + money(d); $('#dif').className = d < 0 ? 'neg' : d > 0 ? 'pos' : '';
+      };
+      cf.addEventListener('input', calc); calc();
+      cf.addEventListener('submit', async e => {
+        e.preventDefault();
+        const { error } = await db.from('cortes').insert({
+          fecha, fondo_inicial: Number(cf.fondo.value) || 0, lavados_total: tot.lav, ventas_total: tot.ven, gastos_total: tot.gas,
+          tarjeta: porPago[1].lav + porPago[1].ven, transferencia: porPago[2].lav + porPago[2].ven,
+          efectivo_esperado: esperado(), efectivo_contado: Number(cf.contado.value), notas: cf.notas.value.trim() || null,
+        });
+        if (error) return fail(error);
+        toast('Caja cerrada'); go('caja', fecha);
+      });
+    }
+    $('#reabrir')?.addEventListener('click', e => confirmTwice(e.currentTarget, async () => {
+      const { error } = await db.from('cortes').delete().eq('id', corte.id); if (error) return fail(error); toast('Corte borrado: vuelve a hacerlo'); go('caja', fecha);
+    }));
+    main.addEventListener('click', e => {
+      const b = e.target.closest('[data-del]'); if (!b) return;
+      const id = Number(b.closest('[data-g]').dataset.g);
+      confirmTwice(b, async () => { const { error } = await db.from('gastos').delete().eq('id', id); if (error) return fail(error); toast('Gasto borrado'); go('caja', fecha); });
+    });
+    $('#nuevoGasto').addEventListener('click', () => {
+      const { el, close } = sheet('Nuevo gasto', `<form>
+        <label class="field"><span>Concepto</span><input name="concepto" required minlength="2" maxlength="120" placeholder="Ej. Garrafón de jabón, sueldo de Juan"></label>
+        <div class="grid2"><label class="field"><span>Monto ($)</span><input name="monto" type="number" min="1" step="0.5" required inputmode="decimal"></label>
+        <label class="field"><span>Categoría</span><select name="categoria">${Object.entries(CATEGORIAS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label></div>
+        <label class="field"><span>Pagado con</span></label>${chips('forma_pago', PAGOS, 'efectivo')}
+        <button class="btn btn--block">Guardar gasto</button></form>`);
+      $('form', el).addEventListener('submit', async e => {
+        e.preventDefault(); const f = e.target;
+        const fechaGasto = fecha === ymd() ? new Date().toISOString() : new Date(fecha + 'T12:00:00').toISOString();
+        const { error } = await db.from('gastos').insert({ concepto: f.concepto.value.trim(), monto: Number(f.monto.value), categoria: f.categoria.value, forma_pago: f.forma_pago.value, fecha: fechaGasto });
+        if (error) return fail(error);
+        close(); toast('Gasto guardado'); go('caja', fecha);
+      });
+    });
+  };
+
+  // =========================================================
   // REPORTES (admin)
   // =========================================================
   const rango = (preset, d1, d2) => {
@@ -534,11 +802,14 @@
   };
   VIEWS.reportes = async (q = { preset: '7' }) => {
     const [desde, hasta] = rango(q.preset, q.desde, q.hasta);
-    const [la, ci] = await Promise.all([
+    const [la, ci, ve, ga] = await Promise.all([
       db.from('lavados').select('fecha,monto,forma_pago,servicio_id,empleado_id,tipo_vehiculo').gte('fecha', dayStart(desde)).lt('fecha', dayStart(addDays(hasta, 1))).limit(20000),
       db.from('citas').select('origen,estado').gte('fecha', desde).lte('fecha', hasta).limit(20000),
+      db.from('ventas').select('total').gte('fecha', dayStart(desde)).lt('fecha', dayStart(addDays(hasta, 1))).limit(20000),
+      db.from('gastos').select('monto').gte('fecha', dayStart(desde)).lt('fecha', dayStart(addDays(hasta, 1))).limit(20000),
     ]);
     if (la.error) throw la.error; if (ci.error) throw ci.error;
+    const vendido = (ve.data || []).reduce((s, v) => s + Number(v.total), 0), gastado = (ga.data || []).reduce((s, g) => s + Number(g.monto), 0);
     const L = la.data, total = L.reduce((s, l) => s + Number(l.monto), 0);
     const group = key => {
       const m = new Map();
@@ -571,10 +842,13 @@
       </form>
       <p class="muted" style="margin:0 0 12px">${fmtDay(desde)} – ${fmtDay(hasta)}</p>
       <div class="tiles">
-        <div class="tile"><small>Ingresos</small><strong>${money(total)}</strong></div>
+        <div class="tile"><small>Ingresos por lavados</small><strong>${money(total)}</strong></div>
         <div class="tile"><small>Autos lavados</small><strong>${L.length}</strong></div>
         <div class="tile"><small>Ticket promedio</small><strong>${money(L.length ? total / L.length : 0)}</strong></div>
         <div class="tile"><small>Citas desde la web</small><strong>${web}</strong><em>${noVino} no vinieron</em></div>
+        <div class="tile"><small>Productos vendidos</small><strong>${money(vendido)}</strong></div>
+        <div class="tile"><small>Gastos</small><strong>${money(gastado)}</strong></div>
+        <div class="tile"><small>Queda (todo − gastos)</small><strong>${money(total + vendido - gastado)}</strong></div>
       </div>
       <section class="card">
         <div class="view-head" style="margin-bottom:8px"><h2 style="margin:0">Ingresos por ${monthly ? 'mes' : 'día'}</h2>

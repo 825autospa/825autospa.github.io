@@ -194,3 +194,7 @@ td.num, th.num { text-align: right; }
 .stars-sm span { color: rgba(255, 255, 255, .2); }
 .item__main small.wrap { white-space: normal; }
 .btn--wa { background: #25d366; border-color: #25d366; color: #fff; }
+
+/* Inventario y caja */
+.badge--bajo { color: var(--bad); margin-left: .4em; vertical-align: middle; }
+.neg { color: var(--bad); } .pos { color: var(--ok); }
