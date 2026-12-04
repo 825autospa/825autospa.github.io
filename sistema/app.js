@@ -35,6 +35,19 @@
   const tocaAvisar = r => r.proximo <= ymd() && !(r.ultimo_aviso && ymd(new Date(r.ultimo_aviso)) >= r.proximo);
   const starsHtml = n => `<span class="stars-sm" aria-label="${n} de 5">${'★'.repeat(n)}<span>${'★'.repeat(5 - n)}</span></span>`;
 
+  const saludo = () => { const h = Number(new Date().toLocaleString('en-US', { timeZone: C.ZONA, hour: 'numeric', hour12: false })) % 24; return h < 12 ? 'Buenos días' : h < 19 ? 'Buenas tardes' : 'Buenas noches'; };
+  // Números de las tarjetas que suben desde 0 (como en el diseño de referencia)
+  const countUp = root => {
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    $$('.tile strong', root).forEach(el => {
+      const m = el.textContent.match(/^([^\d-]*)(-?[\d,]+(?:\.\d+)?)(.*)$/); if (!m) return;
+      const [, pre, numTxt, post] = m, target = Number(numTxt.replace(/,/g, '')); if (!target) return;
+      const dec = (numTxt.split('.')[1] || '').length, t0 = performance.now(), dur = 900;
+      const fmt = v => pre + v.toLocaleString('en-US', { minimumFractionDigits: dec, maximumFractionDigits: dec }) + post;
+      const step = now => { const k = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - k, 4); el.textContent = fmt(target * e); if (k < 1) requestAnimationFrame(step); else el.textContent = fmt(target); };
+      requestAnimationFrame(step);
+    });
+  };
   const S = { me: null, isAdmin: false, servicios: [], empleados: [], view: 'hoy', arg: undefined };
   let main = $('#main');
   const servName = id => S.servicios.find(s => s.id === id)?.nombre || '—';
@@ -165,6 +178,7 @@
       S.me = me; S.isAdmin = me.rol === 'admin';
       document.body.classList.toggle('is-admin', S.isAdmin);
       $('.me-name').textContent = me.nombre;
+      $('.topbar__avatar').textContent = me.nombre.trim()[0].toUpperCase();
       $('.me-role').textContent = S.isAdmin ? 'Administrador' : 'Empleado';
       await loadCatalogs();
       show('app');
@@ -204,7 +218,7 @@
     const fresh = main.cloneNode(false); main.replaceWith(fresh); main = fresh;
     main.innerHTML = '<p class="empty">Cargando…</p>';
     window.scrollTo(0, 0);
-    VIEWS[view](arg).catch(fail);
+    VIEWS[view](arg).then(() => countUp(main)).catch(fail);
   }
   $$('.tabs [data-view]').forEach(b => b.addEventListener('click', () => go(b.dataset.view)));
   addEventListener('hashchange', () => { if (S.me && location.hash.slice(1) !== S.view) go(location.hash.slice(1)); });
@@ -267,7 +281,7 @@
     const total = lavados.reduce((s, l) => s + Number(l.monto), 0);
     const turno = ho.data ? `${fmtTime(ho.data.hora_inicio)} – ${fmtTime(ho.data.hora_fin)}` : 'Descanso';
     main.innerHTML = `
-      <div class="view-head"><h1>Hoy</h1><span class="muted">${fmtDay(hoy)}</span></div>
+      <div class="view-head"><div><h1>${saludo()}, ${esc(S.me.nombre.split(' ')[0])}</h1><p class="muted">${fmtDay(hoy)} · así va el día</p></div></div>
       <div class="tiles">
         <div class="tile"><small>${S.isAdmin ? 'Autos lavados' : 'Tus lavados'}</small><strong>${lavados.length}</strong></div>
         <div class="tile"><small>${S.isAdmin ? 'Ingresos' : 'Cobrado por ti'}</small><strong>${money(total + vendido)}</strong>${vendido ? `<em>${money(vendido)} en productos</em>` : ''}</div>
@@ -899,7 +913,7 @@
     points.forEach((p, i) => {
       const x = pl + slot * i + (slot - bw) / 2, h = Math.max(0, ih - (y(p.sum) - pt)), yy = pt + ih - h, r = Math.min(4, bw / 2, h);
       svg += `<rect class="hit" x="${pl + slot * i}" y="${pt}" width="${slot}" height="${ih}" data-i="${i}"/>`;
-      if (h > 0) svg += `<path class="bar" data-b="${i}" d="M${x},${yy + h} V${yy + r} Q${x},${yy} ${x + r},${yy} H${x + bw - r} Q${x + bw},${yy} ${x + bw},${yy + r} V${yy + h} Z"/>`;
+      if (h > 0) svg += `<path class="bar${p.sum === max && max > 0 ? ' is-max' : ''}" data-b="${i}" d="M${x},${yy + h} V${yy + r} Q${x},${yy} ${x + r},${yy} H${x + bw - r} Q${x + bw},${yy} ${x + bw},${yy + r} V${yy + h} Z"/>`;
     });
     svg += '</svg><div class="chart__tip"></div>';
     el.innerHTML = svg;
@@ -1032,7 +1046,7 @@
           <td class="num"><input aria-label="Minutos" type="number" min="5" step="5" value="${s.duracion_min}" style="width:64px" data-f="duracion_min"></td>
           <td><input aria-label="Activo" type="checkbox" ${s.activo ? 'checked' : ''} data-f="activo"></td>
           <td><button class="btn btn--sm btn--glass" type="button" data-save>Guardar</button></td></tr>`).join('')}</tbody></table></div></section>`;
-    $$('#af input[type=time], #af input[type=number], .table-wrap input:not([type=checkbox])').forEach(i => Object.assign(i.style, { minHeight: '40px', padding: '.4em .6em', borderRadius: '10px', font: 'inherit', color: 'var(--text)', background: '#111113', border: '1px solid var(--hairline)' }));
+    $$('#af input[type=time], #af input[type=number], .table-wrap input:not([type=checkbox])').forEach(i => Object.assign(i.style, { minHeight: '40px', padding: '.4em .6em', borderRadius: '10px', font: 'inherit', color: 'var(--text)', background: 'var(--field)', border: '1px solid transparent' }));
     $('#dias').addEventListener('click', e => { const b = e.target.closest('.chip'); if (b) b.setAttribute('aria-pressed', String(b.getAttribute('aria-pressed') !== 'true')); });
     $('#af').addEventListener('submit', async e => {
       e.preventDefault(); const f = e.target;

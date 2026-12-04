@@ -503,3 +503,14 @@ create policy gastos_admin on public.gastos for all to authenticated using (publ
 create policy cortes_admin on public.cortes for all to authenticated using (public.es_admin()) with check (public.es_admin());
 
 revoke all on public.productos, public.ventas, public.insumos, public.insumos_mov, public.gastos, public.cortes from anon;
+
+-- =========================================================
+-- Permisos base para el personal con sesión iniciada.
+-- Los proyectos nuevos de Supabase ya no los dan solos; sin esto todo
+-- responde "permission denied". Quién ve o cambia cada fila lo deciden
+-- las reglas de Row Level Security de arriba.
+-- =========================================================
+grant usage on schema public to anon, authenticated;
+grant select, insert, update, delete on all tables in schema public to authenticated;
+grant usage, select on all sequences in schema public to authenticated;
+grant execute on all functions in schema public to authenticated;
