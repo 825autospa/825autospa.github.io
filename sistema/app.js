@@ -119,8 +119,11 @@
     const back = location.origin + location.pathname;
     try {
       if (mode === 'login') {
+        say('Entrando…');
         const { error } = await db.auth.signInWithPassword({ email, password });
         if (error) throw error;
+        say('');
+        if (!S.me) await boot();
       } else if (mode === 'signup') {
         if (password.length < 8) throw new Error('La contraseña debe tener al menos 8 caracteres.');
         const { error } = await db.auth.signUp({ email, password, options: { emailRedirectTo: back } });
@@ -177,10 +180,14 @@
     if (s.error) throw s.error; if (e.error) throw e.error;
     S.servicios = s.data; S.empleados = e.data;
   }
+  // Ojo: dentro de este aviso no se puede llamar a Supabase directo (se traba la sesión);
+  // por eso se manda con setTimeout, para que corra cuando el aviso ya terminó.
   db.auth.onAuthStateChange((ev) => {
-    if (ev === 'PASSWORD_RECOVERY') { boot().then(newPassword); return; }
-    if (ev === 'SIGNED_IN' && !S.me) boot();
-    if (ev === 'SIGNED_OUT') { S.me = null; show('auth'); }
+    setTimeout(() => {
+      if (ev === 'PASSWORD_RECOVERY') { boot().then(newPassword); return; }
+      if (ev === 'SIGNED_IN' && !S.me) boot();
+      if (ev === 'SIGNED_OUT') { S.me = null; show('auth'); }
+    }, 0);
   });
 
   // =========================================================
