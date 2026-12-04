@@ -248,6 +248,12 @@
     horarios: [
       { el: '.main .view-head', t: 'Horarios', d: 'Los turnos de cada día. Toca un día para cambiarlo.' },
     ],
+    regresar: [
+      { el: '.main .tiles', t: 'Que regresen', d: 'El sistema busca solo a los clientes que no han vuelto, usando el teléfono que anotas al registrar cada lavado, las citas y el QR.' },
+      { el: '#msgCard', t: 'El mensaje', d: 'Elige “Te extrañamos”, “Promoción” o “Saludo” y cámbialo a tu gusto. El nombre, el auto y los días se llenan solos.' },
+      { el: '.main .seg', t: '¿Hace cuánto?', d: 'Elige cuántos días sin venir: 30, 45, 60 o 90.' },
+      { el: ['#regList', '.main .card:last-child'], t: 'Invitar', d: 'Toca “Invitar por WhatsApp”, dale enviar, y regresa: el siguiente cliente ya queda listo. Arriba ves cuántos regresaron.' },
+    ],
     pagina: [
       { el: '#pubs', t: 'Publicaciones', d: 'Pon promociones, avisos o novedades con foto. Salen en la página principal en cuanto las publicas.' },
       { el: '#nuevaPub', t: 'Publicar', d: 'Escribe un título, un texto y, si quieres, sube una foto y agrega un botón para agendar o escribir por WhatsApp.' },
@@ -715,7 +721,7 @@
     const lista = (arr, vacio) => arr.length ? `<ul class="list">${arr.map(recItem).join('')}</ul>` : `<p class="empty">${vacio}</p>`;
 
     main.innerHTML = `
-      <div class="view-head"><h1>Clientes</h1><button class="btn btn--sm" type="button" id="nuevoRec">+ Anotar cliente</button></div>
+      <div class="view-head"><h1>Clientes</h1><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn--sm btn--glass" type="button" data-go-regresar>Que regresen</button><button class="btn btn--sm" type="button" id="nuevoRec">+ Anotar cliente</button></div></div>
       <div class="tiles">
         <div class="tile"><small>Por recordar hoy</small><strong>${toca.length}</strong></div>
         <div class="tile"><small>Próximos 7 días</small><strong>${pronto.length}</strong></div>
@@ -758,6 +764,7 @@
       else confirmTwice(b, async () => { const { error } = await db.from('comentarios').delete().eq('id', id); if (error) return fail(error); toast('Comentario borrado'); go('clientes'); });
     });
 
+    $('[data-go-regresar]').addEventListener('click', () => go('regresar'));
     $('#nuevoRec').addEventListener('click', () => {
       const { el, close } = sheet('Anotar cliente', `<form>
         <div class="grid2"><label class="field"><span>Nombre</span><input name="nombre" required minlength="2" maxlength="80"></label>
@@ -1440,6 +1447,127 @@
       if (b.dataset.a === 'borrar') confirmTwice(b, async () => {
         const { error } = await db.from('publicaciones').delete().eq('id', p.id);
         if (error) return fail(error); if (p.imagen_url) borrarFoto(p.imagen_url); toast('Publicación borrada'); go('pagina');
+      });
+    });
+  };
+
+  // =========================================================
+  // QUE REGRESEN (invitar a clientes que no han vuelto)
+  // =========================================================
+  const MSG_REGRESO = {
+    extranamos: 'Hola {nombre}, te saludamos de 825 AutoSpa 🚗. Hace {dias} días que no vemos tu {auto} y ya lo extrañamos. ¿Te apartamos un lugar esta semana? Agenda aquí: {link} o respóndenos por aquí.',
+    promo: 'Hola {nombre}, en 825 AutoSpa tenemos una promoción para ti: {promo}. Tu {auto} lo agradecerá ✨. Agenda aquí: {link} o respóndenos por aquí.',
+    simple: 'Hola {nombre}, ¿cómo va tu {auto}? En 825 AutoSpa te esperamos para dejarlo como nuevo. Agenda en {link} o respóndenos por aquí. ¡Saludos!',
+  };
+  const MSG_NOMBRES = { extranamos: 'Te extrañamos', promo: 'Promoción', simple: 'Saludo' };
+  const leerMsg = () => { try { return JSON.parse(localStorage.getItem('regreso825')) || {}; } catch (e) { return {}; } };
+  const guardarMsg = v => { try { localStorage.setItem('regreso825', JSON.stringify(v)); } catch (e) { /* sin memoria */ } };
+  const tel10 = t => { const d = String(t || '').replace(/\D/g, ''); return d.length >= 10 ? d.slice(-10) : null; };
+  const diasEntre = (a, b) => Math.round((new Date(b + 'T12:00:00') - new Date(a + 'T12:00:00')) / 86400000);
+
+  VIEWS.regresar = async (q = {}) => {
+    const hoy = ymd(), umbral = q.dias || 30, desde = addDays(hoy, -365);
+    const [lv, ct, rc, rg] = await Promise.all([
+      db.from('lavados').select('fecha,cliente_nombre,cliente_telefono,vehiculo').not('cliente_telefono', 'is', null).gte('fecha', desde).order('fecha', { ascending: false }).limit(5000),
+      db.from('citas').select('fecha,estado,cliente_nombre,cliente_telefono,vehiculo').gte('fecha', desde).limit(5000),
+      db.from('recordatorios').select('cliente_nombre,cliente_telefono,vehiculo,ultimo_lavado,activo').limit(2000),
+      db.from('regresos').select('cliente_telefono,tipo,creado').gte('creado', addDays(hoy, -120)).order('creado', { ascending: false }).limit(5000),
+    ]);
+    if (lv.error) throw lv.error; if (ct.error) throw ct.error; if (rc.error) throw rc.error;
+    const sinTabla = !!rg.error, regs = rg.data || [];
+
+    // Un cliente por teléfono, con su última visita
+    const M = new Map();
+    const visita = (t, fecha, nombre, auto) => {
+      const k = tel10(t); if (!k || !fecha) return;
+      const c = M.get(k) || { tel: k, nombre: null, auto: null, ultima: null, visitas: 0 };
+      c.visitas++;
+      if (!c.ultima || fecha > c.ultima) { c.ultima = fecha; if (nombre) c.nombre = nombre; if (auto) c.auto = auto; }
+      if (!c.nombre && nombre) c.nombre = nombre; if (!c.auto && auto) c.auto = auto;
+      M.set(k, c);
+    };
+    lv.data.forEach(l => visita(l.cliente_telefono, ymd(new Date(l.fecha)), l.cliente_nombre, l.vehiculo));
+    ct.data.filter(c => c.estado === 'atendida').forEach(c => visita(c.cliente_telefono, c.fecha, c.cliente_nombre, c.vehiculo));
+    rc.data.forEach(r => { const k = tel10(r.cliente_telefono); if (k && M.has(k)) { const c = M.get(k); if (!c.nombre) c.nombre = r.cliente_nombre; } else visita(r.cliente_telefono, r.ultimo_lavado, r.cliente_nombre, r.vehiculo); });
+    const conCita = new Set(ct.data.filter(c => c.fecha >= hoy && ['pendiente', 'confirmada'].includes(c.estado)).map(c => tel10(c.cliente_telefono)));
+    const noMolestar = new Set(regs.filter(r => r.tipo === 'no_molestar').map(r => r.cliente_telefono));
+    const invitado = new Map(); regs.filter(r => r.tipo === 'invitado').forEach(r => { if (!invitado.has(r.cliente_telefono)) invitado.set(r.cliente_telefono, r.creado); });
+
+    const todos = [...M.values()].map(c => ({ ...c, dias: diasEntre(c.ultima, hoy), inv: invitado.get(c.tel) || null }));
+    const lista = todos.filter(c => c.dias >= umbral && !conCita.has(c.tel) && !noMolestar.has(c.tel))
+      .sort((a, b) => (a.inv && ymd(new Date(a.inv)) >= addDays(hoy, -21) ? 1 : 0) - (b.inv && ymd(new Date(b.inv)) >= addDays(hoy, -21) ? 1 : 0) || a.dias - b.dias);
+    const recien = c => c.inv && ymd(new Date(c.inv)) >= addDays(hoy, -21);
+    const porInvitar = lista.filter(c => !recien(c));
+    // Resultados: invitados en 90 días que volvieron después de la invitación
+    const inv90 = [...invitado.entries()].filter(([, f]) => ymd(new Date(f)) >= addDays(hoy, -90));
+    const volvieron = inv90.filter(([t, f]) => { const c = M.get(t); return c && c.ultima >= ymd(new Date(f)); }).length;
+
+    const pref = leerMsg(); const tipo = pref.tipo || 'extranamos';
+    const plantilla = pref.textos?.[tipo] || MSG_REGRESO[tipo];
+    const item = c => `<li class="item" data-t="${c.tel}">
+      <span class="item__time"><b>${c.dias}</b><small class="muted" style="display:block;font-size:.7rem">días</small></span>
+      <div class="item__main"><strong>${esc(c.nombre || 'Cliente')}</strong>
+        <small>${c.auto ? esc(c.auto) + ' · ' : ''}Última visita ${fmtDay(c.ultima)} · ${c.visitas} ${c.visitas === 1 ? 'visita' : 'visitas'}</small>
+        ${c.inv ? `<small>Invitado ${fmtStamp(c.inv)}</small>` : ''}</div>
+      <div class="item__side">${recien(c) ? '<span class="badge badge--avisado">Invitado</span>' : c.visitas >= 3 ? '<span class="badge badge--toca">Frecuente</span>' : ''}</div>
+      <div class="item__actions">
+        <button type="button" class="btn btn--sm ${recien(c) ? 'btn--glass' : 'btn--wa'}" data-g="invitar">${recien(c) ? 'Invitar otra vez' : 'Invitar por WhatsApp'}</button>
+        <a class="btn btn--sm btn--glass" href="tel:${c.tel}">Llamar</a>
+        <button type="button" class="btn btn--sm btn--danger" data-g="nomolestar" ${sinTabla ? 'disabled' : ''}>No escribirle</button>
+      </div></li>`;
+
+    main.innerHTML = `
+      <div class="view-head"><div><h1>Que regresen</h1><p class="muted">Clientes que no han vuelto. Invítalos por WhatsApp con un toque.</p></div></div>
+      ${sinTabla ? `<section class="card card--alerta"><h2>Falta un paso</h2><p class="muted" style="margin-top:0">Corre una vez <b>supabase/regresar.sql</b> en Supabase (SQL Editor &gt; Run) para que el sistema recuerde a quién ya invitaste. Mientras tanto ya puedes invitar.</p></section>` : ''}
+      <div class="tiles">
+        <div class="tile"><small>Por invitar</small><strong>${porInvitar.length}</strong><em>+${umbral} días sin venir</em></div>
+        <div class="tile"><small>Invitados (90 días)</small><strong>${inv90.length}</strong></div>
+        <div class="tile"><small>Regresaron</small><strong>${volvieron}</strong><em>${inv90.length ? Math.round(volvieron / inv90.length * 100) + '% de los invitados' : 'después de invitarlos'}</em></div>
+        <div class="tile"><small>Clientes con teléfono</small><strong>${M.size}</strong><em>último año</em></div>
+      </div>
+
+      <section class="card" id="msgCard"><h2>Mensaje</h2>
+        ${chips('tipo', MSG_NOMBRES, tipo)}
+        <label class="field" data-promo ${tipo === 'promo' ? '' : 'hidden'}><span>¿Cuál es la promoción?</span><input name="promo" maxlength="120" value="${esc(pref.promo || '')}" placeholder="Ej.: 20% de descuento en lavado completo esta semana"></label>
+        <label class="field"><span>Texto (puedes cambiarlo)</span><textarea name="texto" rows="4" maxlength="600">${esc(plantilla)}</textarea></label>
+        <p class="muted" style="margin:-6px 0 0;font-size:.8rem">Se reemplaza solo: <b>{nombre}</b>, <b>{auto}</b>, <b>{dias}</b>, <b>{link}</b> (página para agendar)${tipo === 'promo' ? ', <b>{promo}</b>' : ''}.</p>
+      </section>
+
+      <section class="card"><div class="card__top" style="margin-bottom:12px;flex-wrap:wrap"><h2 style="margin:0">Sin venir hace más de</h2>
+        <div class="seg" role="group" aria-label="Días sin venir">${[30, 45, 60, 90].map(d => `<button type="button" data-d="${d}" aria-pressed="${d === umbral}">${d} días</button>`).join('')}</div></div>
+        <p class="muted" style="margin-top:0">No salen los que ya tienen cita. Al invitar a uno, el siguiente queda listo para que sigas con un toque.</p>
+        ${lista.length ? `<ul class="list" id="regList">${lista.map(item).join('')}</ul>` : `<p class="empty">${M.size ? 'Todos tus clientes han venido en los últimos ' + umbral + ' días. 🎉' : 'Aún no hay clientes con teléfono. Anota el WhatsApp al registrar cada lavado y aquí aparecerán.'}</p>`}
+      </section>`;
+
+    const card = $('#msgCard'), ta = $('textarea', card);
+    const guardar = () => { const p = leerMsg(); const t = $('[name=tipo]', card).value; p.tipo = t; p.textos = { ...(p.textos || {}), [t]: ta.value }; p.promo = $('[name=promo]', card).value; guardarMsg(p); };
+    $('[name=tipo]', card).addEventListener('change', () => { const p = leerMsg(); p.tipo = $('[name=tipo]', card).value; guardarMsg(p); go('regresar', q); });
+    ta.addEventListener('input', guardar); $('[name=promo]', card).addEventListener('input', guardar);
+    $$('[data-d]', main).forEach(b => b.addEventListener('click', () => go('regresar', { dias: Number(b.dataset.d) })));
+
+    const armar = c => ta.value
+      .replaceAll('{nombre}', (c.nombre || '').split(' ')[0] || '')
+      .replaceAll('{auto}', c.auto || 'auto').replaceAll('{dias}', String(c.dias))
+      .replaceAll('{link}', SITE + 'agendar.html').replaceAll('{promo}', $('[name=promo]', card).value.trim() || 'un descuento especial')
+      .replace(/Hola ,/, 'Hola,');
+    $('#regList')?.addEventListener('click', async e => {
+      const b = e.target.closest('[data-g]'); if (!b) return;
+      const li = b.closest('[data-t]'), c = lista.find(x => x.tel === li.dataset.t);
+      if (b.dataset.g === 'invitar') {
+        if ($('[name=tipo]', card).value === 'promo' && !$('[name=promo]', card).value.trim()) { toast('Escribe cuál es la promoción', 'error'); $('[name=promo]', card).focus(); return; }
+        window.open(`https://wa.me/${telMx(c.tel)}?text=${encodeURIComponent(armar(c))}`, '_blank', 'noopener');
+        if (!sinTabla) db.from('regresos').insert({ cliente_telefono: c.tel, cliente_nombre: (c.nombre || '').slice(0, 80) || null, tipo: 'invitado' }).then(({ error }) => error && fail(error));
+        c.inv = new Date().toISOString();
+        li.classList.add('is-done'); b.textContent = 'Invitado ✓'; b.classList.replace('btn--wa', 'btn--glass');
+        $('.item__side', li).innerHTML = '<span class="badge badge--avisado">Invitado</span>';
+        // Deja listo al siguiente
+        let n = li.nextElementSibling; while (n && n.classList.contains('is-done')) n = n.nextElementSibling;
+        const nb = n && $('[data-g="invitar"]', n);
+        if (nb) { n.scrollIntoView({ block: 'center', behavior: 'smooth' }); nb.focus({ preventScroll: true }); n.classList.add('is-next'); setTimeout(() => n.classList.remove('is-next'), 1600); }
+        toast(nb ? 'Invitado. Sigue el siguiente 👇' : 'Invitado');
+      } else confirmTwice(b, async () => {
+        const { error } = await db.from('regresos').insert({ cliente_telefono: c.tel, cliente_nombre: (c.nombre || '').slice(0, 80) || null, tipo: 'no_molestar' });
+        if (error) return fail(error); toast('Ya no saldrá en esta lista'); li.remove();
       });
     });
   };

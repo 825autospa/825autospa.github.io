@@ -413,3 +413,7 @@ td.num, th.num { text-align: right; }
 .pub .item__actions { width: 100%; }
 .pub__prev { display: flex; align-items: center; gap: 12px; margin: -4px 0 14px; }
 .pub__prev img { width: 120px; height: 80px; object-fit: cover; border-radius: 12px; background: var(--card-2); }
+
+/* ---------- Que regresen ---------- */
+#regList .item.is-done { opacity: .6; }
+#regList .item.is-next { box-shadow: 0 0 0 2px var(--accent); transition: box-shadow .3s; }
