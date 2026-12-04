@@ -213,14 +213,22 @@
     if (!VIEWS[view] || (ADMIN_ONLY.includes(view) && !S.isAdmin)) view = 'hoy';
     S.view = view; S.arg = arg;
     if (location.hash !== '#' + view) history.replaceState(null, '', '#' + view);
-    $$('.tabs [data-view]').forEach(b => b.classList.toggle('is-active', b.dataset.view === view));
+    $$('.tabs [data-view], .topnav [data-view]').forEach(b => b.classList.toggle('is-active', b.dataset.view === view));
     // Contenedor nuevo en cada vista: así no se acumulan los eventos de vistas anteriores
     const fresh = main.cloneNode(false); main.replaceWith(fresh); main = fresh;
     main.innerHTML = '<p class="empty">Cargando…</p>';
     window.scrollTo(0, 0);
     VIEWS[view](arg).then(() => countUp(main)).catch(fail);
   }
-  $$('.tabs [data-view]').forEach(b => b.addEventListener('click', () => go(b.dataset.view)));
+  $$('.tabs [data-view], .topnav [data-view]').forEach(b => b.addEventListener('click', () => go(b.dataset.view)));
+  $$('[data-go-view]').forEach(b => b.addEventListener('click', () => go(b.dataset.goView)));
+  // En computadora el riel solo muestra íconos: el nombre sale al pasar el mouse
+  $$('.tabs [data-view]').forEach(b => { b.title = b.textContent.trim(); });
+  // Modo claro / oscuro (se recuerda en este aparato)
+  const setTheme = t => { document.documentElement.dataset.theme = t; try { localStorage.setItem('tema825', t); } catch (e) {}
+    $$('[data-theme-set]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.themeSet === t))); };
+  $$('[data-theme-set]').forEach(b => b.addEventListener('click', () => setTheme(b.dataset.themeSet)));
+  setTheme(document.documentElement.dataset.theme || 'light');
   addEventListener('hashchange', () => { if (S.me && location.hash.slice(1) !== S.view) go(location.hash.slice(1)); });
 
   // =========================================================
@@ -265,38 +273,134 @@
   // HOY
   // =========================================================
   VIEWS.hoy = async () => {
-    const hoy = ymd();
-    const [ci, la, ho, rec, ven] = await Promise.all([
+    const hoy = ymd(), ayer = addDays(hoy, -1), d7 = addDays(hoy, -6);
+    const [y, m] = hoy.split('-').map(Number);
+    const mesIni = `${y}-${String(m).padStart(2, '0')}-01`, mesAntIni = ymd(new Date(y, m - 2, 1));
+    const desde = mesAntIni < d7 ? mesAntIni : d7;
+    const [ci, la, ho, rec, ve, ga] = await Promise.all([
       db.from('citas').select('*, servicios(nombre)').eq('fecha', hoy).order('hora'),
-      db.from('lavados').select('*').gte('fecha', dayStart(hoy)).lt('fecha', dayStart(addDays(hoy, 1))).order('fecha', { ascending: false }),
+      db.from('lavados').select('*').gte('fecha', dayStart(desde)).order('fecha', { ascending: false }).limit(20000),
       db.from('horarios').select('*').eq('empleado_id', S.me.id).eq('dia_semana', new Date(hoy + 'T12:00:00').getDay()).maybeSingle(),
       db.from('recordatorios').select('proximo,ultimo_aviso').eq('activo', true).lte('proximo', hoy),
-      db.from('ventas').select('total').gte('fecha', dayStart(hoy)).lt('fecha', dayStart(addDays(hoy, 1))),
+      db.from('ventas').select('*, productos(nombre)').gte('fecha', dayStart(desde)).order('fecha', { ascending: false }).limit(20000),
+      S.isAdmin ? db.from('gastos').select('fecha,monto').gte('fecha', dayStart(d7)).limit(5000) : Promise.resolve({ data: [] }),
     ]);
-    const vendido = (ven.data || []).reduce((s, v) => s + Number(v.total), 0);
-    const porAvisar = (rec.data || []).filter(tocaAvisar).length;
     if (ci.error) throw ci.error; if (la.error) throw la.error;
-    const citas = ci.data, lavados = la.data;
+    const citas = ci.data, L = la.data, V = ve.data || [], G = ga.data || [];
+    const dia = iso => ymd(new Date(iso));
+    const sum = (rows, k) => rows.reduce((s, r) => s + Number(r[k]), 0);
+    const of = (rows, d) => rows.filter(r => dia(r.fecha) === d);
+    const lavHoy = of(L, hoy), lavAyer = of(L, ayer), venHoy = of(V, hoy), venAyer = of(V, ayer);
+    const ingHoy = sum(lavHoy, 'monto') + sum(venHoy, 'total'), ingAyer = sum(lavAyer, 'monto') + sum(venAyer, 'total');
+    const enMes = (rows, k, a, b) => rows.filter(r => { const d = dia(r.fecha); return d >= a && (!b || d < b); }).reduce((s, r) => s + Number(r[k]), 0);
+    const mes = enMes(L, 'monto', mesIni) + enMes(V, 'total', mesIni);
+    const mesAnt = enMes(L, 'monto', mesAntIni, mesIni) + enMes(V, 'total', mesAntIni, mesIni);
     const activas = citas.filter(c => ['pendiente', 'confirmada'].includes(c.estado));
-    const total = lavados.reduce((s, l) => s + Number(l.monto), 0);
+    const porAvisar = (rec.data || []).filter(tocaAvisar).length;
     const turno = ho.data ? `${fmtTime(ho.data.hora_inicio)} – ${fmtTime(ho.data.hora_fin)}` : 'Descanso';
+    const yo = S.isAdmin ? '' : 'Tus ';
+
+    // Insignia verde / roja contra ayer
+    const delta = (a, b) => {
+      if (!b) return a ? '<span class="delta delta--up">Nuevo</span>' : '<span class="delta">0%</span>';
+      const p = (a - b) / b * 100;
+      return `<span class="delta ${p >= 0 ? 'delta--up' : 'delta--down'}">${p >= 0 ? '↑' : '↓'} ${Math.abs(p).toFixed(1)}%</span>`;
+    };
+    const porPago = Object.keys(PAGOS).map(k => ({ k, v: sum(lavHoy.filter(l => l.forma_pago === k), 'monto') + sum(venHoy.filter(x => x.forma_pago === k), 'total') }));
+    const ICON_PAGO = { efectivo: '💵', tarjeta: '💳', transferencia: '🏦' };
+
+    // Gráfica de 7 días: dos series (naranja y oscura), como "Profit and Loss"
+    const dias = []; for (let d = d7; d <= hoy; d = addDays(d, 1)) dias.push(d);
+    const serieA = dias.map(d => sum(of(L, d), 'monto') + sum(of(V, d), 'total'));
+    const serieB = S.isAdmin ? dias.map(d => sum(of(G, d), 'monto')) : dias.map(d => sum(of(V, d), 'total'));
+    const [nomA, nomB] = S.isAdmin ? ['Ingresos', 'Gastos'] : ['Cobrado', 'Productos'];
+    const chart = (() => {
+      const W = 320, H = 150, pb = 20, max = Math.max(1, ...serieA, ...serieB), slot = W / dias.length, bw = Math.min(14, slot / 3);
+      const y = v => (H - pb) - v / max * (H - pb - 8);
+      let s = `<svg viewBox="0 0 ${W} ${H}" class="duo" role="img" aria-label="${nomA} y ${nomB} de los últimos 7 días">`;
+      for (let i = 0; i <= 3; i++) { const yy = 8 + i * (H - pb - 8) / 3; s += `<line x1="0" x2="${W}" y1="${yy}" y2="${yy}" class="duo__grid"/>`; }
+      dias.forEach((d, i) => {
+        const x = i * slot + slot / 2;
+        const bar = (v, dx, cls) => { const t = y(v), h = (H - pb) - t; return h > 0.5 ? `<rect class="${cls}" x="${x + dx}" y="${t}" width="${bw}" height="${h}" rx="4"><title>${new Date(d + 'T12:00:00').toLocaleDateString('es-MX', { weekday: 'short', day: 'numeric' })}: ${money(v)}</title></rect>` : ''; };
+        s += bar(serieA[i], -bw - 1, 'duo__a') + bar(serieB[i], 1, 'duo__b');
+        s += `<text x="${x}" y="${H - 5}" text-anchor="middle" class="duo__lbl">${DIAS_C[new Date(d + 'T12:00:00').getDay()]}</text>`;
+      });
+      return s + '</svg>';
+    })();
+
+    // Actividad reciente: lavados y ventas de hoy en una sola tabla
+    const act = [
+      ...lavHoy.map(l => ({ t: l.fecha, tipo: 'lavado', nombre: servName(l.servicio_id), sub: [TIPOS[l.tipo_vehiculo], l.placas, l.vehiculo].filter(Boolean).join(' · '), monto: l.monto, pago: l.forma_pago, quien: empName(l.empleado_id) })),
+      ...venHoy.map(v => ({ t: v.fecha, tipo: 'venta', nombre: `${v.cantidad} × ${v.productos?.nombre || 'Producto'}`, sub: 'Venta de producto', monto: v.total, pago: v.forma_pago, quien: empName(v.empleado_id) })),
+    ].sort((a, b) => b.t.localeCompare(a.t));
+    const hora = iso => new Date(iso).toLocaleTimeString('es-MX', { timeZone: C.ZONA, hour: 'numeric', minute: '2-digit' });
+
     main.innerHTML = `
-      <div class="view-head"><div><h1>${saludo()}, ${esc(S.me.nombre.split(' ')[0])}</h1><p class="muted">${fmtDay(hoy)} · así va el día</p></div></div>
-      <div class="tiles">
-        <div class="tile"><small>${S.isAdmin ? 'Autos lavados' : 'Tus lavados'}</small><strong>${lavados.length}</strong></div>
-        <div class="tile"><small>${S.isAdmin ? 'Ingresos' : 'Cobrado por ti'}</small><strong>${money(total + vendido)}</strong>${vendido ? `<em>${money(vendido)} en productos</em>` : ''}</div>
-        <div class="tile"><small>Citas por atender</small><strong>${activas.length}</strong><em>${activas[0] ? 'Próxima ' + fmtTime(activas[0].hora) : 'Sin pendientes'}</em></div>
-        <div class="tile"><small>Tu turno</small><strong style="font-size:1.2rem">${turno}</strong></div>
-      </div>
-      <button class="btn btn--block" type="button" data-go="registrar" style="margin-bottom:14px">+ Registrar lavado</button>
-      ${porAvisar ? `<button class="btn btn--glass btn--block" type="button" data-go="clientes" style="margin-bottom:14px">🔔 ${porAvisar} ${porAvisar === 1 ? 'cliente' : 'clientes'} por recordar hoy</button>` : ''}
-      <section class="card"><h2>Citas de hoy</h2>${citas.length ? `<ul class="list" id="hoyCitas">${citas.map(citaItem).join('')}</ul>` : '<p class="empty">No hay citas hoy.</p>'}</section>
-      <section class="card"><h2>${S.isAdmin ? 'Lavados de hoy' : 'Tus lavados de hoy'}</h2>${lavados.length ? `<ul class="list">${lavados.map(l => `
-        <li class="item"><span class="item__time">${new Date(l.fecha).toLocaleTimeString('es-MX', { timeZone: C.ZONA, hour: 'numeric', minute: '2-digit' })}</span>
-        <div class="item__main"><strong>${esc(servName(l.servicio_id))}</strong><small>${esc(TIPOS[l.tipo_vehiculo])}${l.placas ? ' · ' + esc(l.placas) : ''}${l.vehiculo ? ' · ' + esc(l.vehiculo) : ''} · ${esc(empName(l.empleado_id))}</small></div>
-        <div class="item__side">${money(l.monto)}<br><small class="muted">${PAGOS[l.forma_pago]}</small></div></li>`).join('')}</ul>` : '<p class="empty">Aún no hay lavados registrados hoy.</p>'}</section>`;
+      <div class="view-head"><div><h1>${saludo()}, ${esc(S.me.nombre.split(' ')[0])}</h1><p class="muted">Así va el día en el autolavado · ${fmtDay(hoy)}</p></div></div>
+      <div class="dash">
+        <section class="card dash__bal">
+          <div class="card__top"><small class="muted">${yo ? 'Lo que has cobrado hoy' : 'Ingresos de hoy'}</small><span class="chip-sm">MXN</span></div>
+          <p class="big">${money(ingHoy)}</p>
+          <p class="sub">${delta(ingHoy, ingAyer)} <span class="muted">contra ayer (${money(ingAyer)})</span></p>
+          <div class="grid2 dash__btns"><button class="btn" type="button" data-go="registrar">+ Registrar lavado</button><button class="btn btn--glass" type="button" data-go="ventas">Vender producto</button></div>
+          <div class="card__top" style="margin-top:18px"><small class="muted">Por forma de pago</small></div>
+          <div class="minis">${porPago.map(p => `<div class="mini"><span class="mini__ic" aria-hidden="true">${ICON_PAGO[p.k]}</span><small>${PAGOS[p.k]}</small><strong>${money(p.v)}</strong></div>`).join('')}</div>
+        </section>
+
+        <div class="tiles stats dash__st">
+          <button type="button" class="tile tile--link" data-go="historial"><small>${yo}Autos lavados</small><strong>${lavHoy.length}</strong><span class="sub">${delta(lavHoy.length, lavAyer.length)} <span>vs ayer</span></span></button>
+          <button type="button" class="tile tile--link" data-go="ventas"><small>Productos vendidos</small><strong>${money(sum(venHoy, 'total'))}</strong><span class="sub">${delta(sum(venHoy, 'total'), sum(venAyer, 'total'))} <span class="muted">vs ayer</span></span></button>
+          <button type="button" class="tile tile--link" data-go="citas"><small>Citas por atender</small><strong>${activas.length}</strong><span class="sub"><span class="delta">${activas[0] ? 'Próxima ' + fmtTime(activas[0].hora) : 'Sin pendientes'}</span></span></button>
+          <button type="button" class="tile tile--link" data-go="clientes"><small>Por recordar</small><strong>${porAvisar}</strong><span class="sub"><span class="delta ${porAvisar ? 'delta--warn' : ''}">${porAvisar ? 'Mandar WhatsApp' : 'Al día'}</span></span></button>
+        </div>
+
+        <section class="card dash__ch">
+          <h2 style="margin-bottom:2px">${S.isAdmin ? 'Ingresos y gastos' : 'Tu semana'}</h2>
+          <p class="muted" style="margin:0 0 12px;font-size:.82rem">Últimos 7 días</p>
+          <div class="inner">
+            <div class="card__top"><strong style="font-size:.85rem">${nomA} y ${nomB.toLowerCase()}</strong>
+              <span class="legend"><i class="lg lg--a"></i>${nomA} <i class="lg lg--b"></i>${nomB}</span></div>
+            ${chart}
+          </div>
+        </section>
+
+        <div class="dash__side">
+          <section class="card">
+            <div class="card__top"><h2 style="margin:0">Meta del mes</h2><span class="chip-sm">${new Date(hoy + 'T12:00:00').toLocaleDateString('es-MX', { month: 'long' })}</span></div>
+            <p class="muted" style="margin:6px 0 10px;font-size:.82rem">Llevas ${money(mes)} de ${money(mesAnt)} (lo del mes pasado)</p>
+            <div class="meter" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${mesAnt ? Math.min(100, Math.round(mes / mesAnt * 100)) : 0}"><i style="width:${mesAnt ? Math.min(100, mes / mesAnt * 100).toFixed(1) : (mes ? 100 : 0)}%"></i></div>
+            <div class="card__top" style="margin-top:8px"><small class="muted">${mesAnt ? Math.round(mes / mesAnt * 100) + '% alcanzado' : 'Primer mes con datos'}</small><small class="muted">${money(Math.max(0, mesAnt - mes))} restantes</small></div>
+          </section>
+          <section class="card card--slim">
+            <div class="card__top"><small class="muted">Tu turno de hoy</small><span class="chip-sm">${DIAS[new Date(hoy + 'T12:00:00').getDay()]}</span></div>
+            <p class="big" style="font-size:1.3rem;margin:4px 0 0">${turno}</p>
+          </section>
+        </div>
+
+        <section class="card dash__act">
+          <div class="card__top" style="margin-bottom:12px"><h2 style="margin:0">Actividad reciente</h2>
+            <div class="act-tools"><label class="search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input type="search" placeholder="Buscar" aria-label="Buscar en la actividad" id="actQ"></label>
+            <div class="seg" role="group" aria-label="Filtro"><button type="button" data-f="" aria-pressed="true">Todo</button><button type="button" data-f="lavado" aria-pressed="false">Lavados</button><button type="button" data-f="venta" aria-pressed="false">Ventas</button></div></div></div>
+          ${act.length ? `<div class="table-wrap"><table class="act"><thead><tr><th>Hora</th><th>Actividad</th><th class="num">Monto</th><th>Estado</th><th>Pago</th><th>Lo hizo</th></tr></thead><tbody>
+            ${act.map(a => `<tr data-tipo="${a.tipo}" data-q="${esc((a.nombre + ' ' + a.sub + ' ' + a.quien).toLowerCase())}"><td class="muted">${hora(a.t)}</td>
+              <td><span class="act__name"><i class="act__ic act__ic--${a.tipo}" aria-hidden="true">${a.tipo === 'lavado' ? '🚗' : '🛍️'}</i><span><strong>${esc(a.nombre)}</strong><small>${esc(a.sub)}</small></span></span></td>
+              <td class="num"><strong>${money(a.monto)}</strong></td><td><span class="badge badge--atendida">Completado</span></td><td>${PAGOS[a.pago]}</td><td class="muted">${esc(a.quien)}</td></tr>`).join('')}
+          </tbody></table></div>` : '<p class="empty">Aún no hay movimientos hoy.</p>'}
+        </section>
+
+        <section class="card dash__cit"><div class="card__top" style="margin-bottom:12px"><h2 style="margin:0">Citas de hoy</h2><button class="btn btn--sm btn--glass" type="button" data-go="citas">Ver agenda</button></div>
+          ${citas.length ? `<ul class="list" id="hoyCitas">${citas.map(citaItem).join('')}</ul>` : '<p class="empty">No hay citas hoy.</p>'}</section>
+      </div>`;
+
     $$('[data-go]', main).forEach(b => b.addEventListener('click', () => go(b.dataset.go)));
     const lc = $('#hoyCitas'); if (lc) wireCitas(lc, citas, () => go('hoy'));
+    // Buscar y filtrar la actividad
+    let fTipo = '';
+    const filtrar = () => { const q = ($('#actQ').value || '').toLowerCase().trim();
+      $$('table.act tbody tr', main).forEach(tr => { tr.hidden = (fTipo && tr.dataset.tipo !== fTipo) || (q && !tr.dataset.q.includes(q)); }); };
+    $('#actQ').addEventListener('input', filtrar);
+    $$('[data-f]', main).forEach(b => b.addEventListener('click', () => { fTipo = b.dataset.f; $$('[data-f]', main).forEach(x => x.setAttribute('aria-pressed', String(x === b))); filtrar(); }));
+    $('.topicons .dot').hidden = !porAvisar;
   };
 
   // =========================================================
