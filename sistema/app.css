@@ -371,3 +371,6 @@ td.num, th.num { text-align: right; }
 .topnav [data-view="citas"][data-badge]:not([data-badge=""])::after { top: -4px; right: -2px; }
 @media (min-width: 900px) { .tabs [data-view="citas"][data-badge]:not([data-badge=""])::after { top: -3px; right: -5px; } }
 .card--alerta { box-shadow: 0 0 0 2px var(--accent), var(--shadow); }
+
+/* Deja espacio al ícono "Ver la página" sin recortar el menú */
+@media (min-width: 1180px) and (max-width: 1440px) { .topnav button { padding: 0 11px; } .topbar { gap: 8px; } }
