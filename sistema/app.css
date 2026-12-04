@@ -361,3 +361,13 @@ td.num, th.num { text-align: right; }
 .brand__logo { background: #111113; }
 .tile small { padding-right: 34px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @media (min-width: 900px) { .main { max-width: none; margin: 0; } }
+
+/* Número de citas por confirmar en el menú */
+.tabs button, .topnav button { position: relative; }
+[data-view="citas"][data-badge]:not([data-badge=""])::after {
+  content: attr(data-badge); position: absolute; top: 2px; right: 6px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px;
+  display: grid; place-items: center; font-size: .66rem; font-weight: 700; line-height: 1; color: #fff; background: var(--accent); box-shadow: 0 0 0 2px var(--card);
+}
+.topnav [data-view="citas"][data-badge]:not([data-badge=""])::after { top: -4px; right: -2px; }
+@media (min-width: 900px) { .tabs [data-view="citas"][data-badge]:not([data-badge=""])::after { top: -3px; right: -5px; } }
+.card--alerta { box-shadow: 0 0 0 2px var(--accent), var(--shadow); }

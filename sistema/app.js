@@ -182,10 +182,35 @@
       $('.me-role').textContent = S.isAdmin ? 'Administrador' : 'Empleado';
       await loadCatalogs();
       show('app');
+      vigilarCitas(); clearInterval(S.vigia); S.vigia = setInterval(vigilarCitas, 45000);
       go((location.hash || '#hoy').slice(1));
     } catch (err) { fail(err); show('auth'); }
     finally { booting = false; }
   }
+  // ---------- Aviso de citas nuevas de la página ----------
+  let pendPrev = null;
+  const beep = () => { try {
+    const a = new (window.AudioContext || window.webkitAudioContext)(), t = a.currentTime;
+    [880, 1320].forEach((f, i) => { const o = a.createOscillator(), g = a.createGain(); o.frequency.value = f; o.connect(g); g.connect(a.destination);
+      g.gain.setValueAtTime(0.0001, t + i * .18); g.gain.exponentialRampToValueAtTime(0.2, t + i * .18 + .02); g.gain.exponentialRampToValueAtTime(0.0001, t + i * .18 + .16);
+      o.start(t + i * .18); o.stop(t + i * .18 + .17); });
+  } catch (e) { /* sin sonido */ } };
+  async function vigilarCitas() {
+    if (!S.me || document.hidden && pendPrev) return;
+    const { data, error } = await db.from('citas').select('id,cliente_nombre,fecha,hora').eq('estado', 'pendiente').gte('fecha', ymd()).limit(200);
+    if (error) return;
+    const n = data.length;
+    $$('[data-view="citas"]').forEach(b => { b.dataset.badge = n ? String(n) : ''; });
+    document.title = (n ? `(${n}) ` : '') + 'Sistema | 825AutoSpa';
+    const nueva = pendPrev && data.find(c => !pendPrev.has(c.id));
+    pendPrev = new Set(data.map(c => c.id));
+    if (nueva) {
+      toast(`📅 Nueva cita: ${nueva.cliente_nombre} · ${fmtDay(nueva.fecha)} ${fmtTime(nueva.hora)}`); beep();
+      if (['hoy', 'citas'].includes(S.view) && !document.querySelector('.sheet')) go(S.view, S.arg);
+    }
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) vigilarCitas(); });
+
   async function loadCatalogs() {
     const [s, e] = await Promise.all([
       db.from('servicios').select('*').order('orden'),
@@ -239,7 +264,7 @@
     if (c.estado === 'pendiente') acts.push(['confirmar', 'Confirmar']);
     if (['pendiente', 'confirmada'].includes(c.estado)) acts.push(['atender', 'Atender'], ['no_vino', 'No vino'], ['cancelar', 'Cancelar']);
     return `<li class="item" data-cita="${c.id}">
-      <span class="item__time">${fmtTime(c.hora)}</span>
+      <span class="item__time">${c._conFecha ? `<small class="muted" style="display:block;font-size:.72rem;font-weight:600">${fmtDay(c.fecha)}</small>` : ''}${fmtTime(c.hora)}</span>
       <div class="item__main"><strong>${esc(c.cliente_nombre)}</strong>
         <small>${esc(c.servicios?.nombre || servName(c.servicio_id))} · ${esc(TIPOS[c.tipo_vehiculo] || '')}${c.vehiculo ? ' · ' + esc(c.vehiculo) : ''}</small>
         ${c.notas ? `<small>“${esc(c.notas)}”</small>` : ''}</div>
@@ -470,10 +495,17 @@
   // CITAS
   // =========================================================
   VIEWS.citas = async (fecha = ymd()) => {
-    const { data, error } = await db.from('citas').select('*, servicios(nombre)').eq('fecha', fecha).order('hora');
-    if (error) throw error;
+    const [dia, pen] = await Promise.all([
+      db.from('citas').select('*, servicios(nombre)').eq('fecha', fecha).order('hora'),
+      db.from('citas').select('*, servicios(nombre)').eq('estado', 'pendiente').gte('fecha', ymd()).order('fecha').order('hora').limit(100),
+    ]);
+    if (dia.error) throw dia.error; if (pen.error) throw pen.error;
+    const data = dia.data, pendientes = pen.data.map(c => ({ ...c, _conFecha: true }));
     main.innerHTML = `
       <div class="view-head"><h1>Citas</h1><button class="btn btn--sm" type="button" id="nuevaCita">+ Nueva cita</button></div>
+      ${pendientes.length ? `<section class="card card--alerta"><div class="card__top" style="margin-bottom:12px"><h2 style="margin:0">Por confirmar</h2><span class="badge badge--pendiente">${pendientes.length} ${pendientes.length === 1 ? 'nueva' : 'nuevas'}</span></div>
+        <p class="muted" style="margin:-4px 0 12px;font-size:.84rem">Citas que agendaron en la página. Al confirmar se abre WhatsApp con el mensaje listo para el cliente.</p>
+        <ul class="list" id="penList">${pendientes.map(citaItem).join('')}</ul></section>` : ''}
       <div class="datebar">
         <button class="icon-btn" type="button" data-shift="-1" aria-label="Día anterior"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
         <input type="date" value="${fecha}" aria-label="Fecha">
@@ -485,6 +517,7 @@
     $$('[data-shift]', main).forEach(b => b.addEventListener('click', () => go('citas', b.dataset.shift === '0' ? ymd() : addDays(fecha, Number(b.dataset.shift)))));
     $('.datebar input', main).addEventListener('change', e => e.target.value && go('citas', e.target.value));
     const l = $('#citasList'); if (l) wireCitas(l, data, () => go('citas', fecha));
+    const pl = $('#penList'); if (pl) wireCitas(pl, pendientes, () => go('citas', fecha));
     $('#nuevaCita').addEventListener('click', () => nuevaCita(fecha));
   };
   const nuevaCita = fecha => {
