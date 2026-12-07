@@ -2,7 +2,7 @@
 // Se aplica antes de pintar la página para que no parpadee.
 (() => {
   const KEY = 'apariencia825';
-  const DEF = { color: 'naranja', modo: 'claro', texto: 'normal', fondo: 'liso' };
+  const DEF = { color: 'naranja', modo: 'claro', texto: 'normal', fondo: 'liso', sonido: 'si' };
   let prefs = { ...DEF };
   try {
     const viejo = localStorage.getItem('tema825');

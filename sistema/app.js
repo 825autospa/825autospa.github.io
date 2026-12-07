@@ -53,9 +53,43 @@
   const servName = id => S.servicios.find(s => s.id === id)?.nombre || '—';
   const empName = id => S.empleados.find(e => e.id === id)?.nombre || '—';
 
+  // Sonidos de la interfaz: cortos y bajitos; se apagan en Apariencia
+  const sfx = (() => {
+    let ctx = null;
+    const on = () => (window.Apariencia?.get().sonido || 'si') !== 'no';
+    const ac = () => {
+      if (!ctx) { const A = window.AudioContext || window.webkitAudioContext; if (!A) return null; ctx = new A(); }
+      if (ctx.state === 'suspended') ctx.resume();
+      return ctx;
+    };
+    // Una nota: frecuencia inicial y final, duración, volumen, forma de onda, retraso
+    const nota = (f1, f2, dur, vol, tipo = 'sine', delay = 0) => {
+      const a = ac(); if (!a) return;
+      const t = a.currentTime + delay, o = a.createOscillator(), g = a.createGain();
+      o.type = tipo; o.frequency.setValueAtTime(f1, t); if (f2 !== f1) o.frequency.exponentialRampToValueAtTime(f2, t + dur);
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + Math.min(0.012, dur / 3)); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      o.connect(g); g.connect(a.destination); o.start(t); o.stop(t + dur + 0.02);
+    };
+    const play = fn => { if (!on()) return; try { fn(); } catch (e) { /* sin sonido */ } };
+    return {
+      tap: () => play(() => nota(1800, 1500, 0.035, 0.035)),
+      nav: () => play(() => { nota(1250, 900, 0.05, 0.05); nota(2500, 2200, 0.03, 0.015, 'sine', 0.005); }),
+      open: () => play(() => { nota(520, 780, 0.09, 0.04, 'triangle'); }),
+      ok: () => play(() => { nota(880, 880, 0.12, 0.06); nota(1320, 1320, 0.18, 0.05, 'sine', 0.09); }),
+      err: () => play(() => { nota(240, 200, 0.12, 0.07, 'triangle'); nota(200, 170, 0.14, 0.07, 'triangle', 0.13); }),
+      on,
+    };
+  })();
+  // Toque suave al presionar botones (la navegación tiene su propio sonido)
+  document.addEventListener('pointerdown', e => {
+    const b = e.target.closest('button, a.btn, label.btn'); if (!b || b.disabled) return;
+    if (b.closest('.tabs, .gnav, .mas')) sfx.nav(); else sfx.tap();
+  }, { capture: true, passive: true });
+
   let toastT;
   const toast = (msg, kind = '') => {
     const t = $('#toast'); t.textContent = msg; t.dataset.kind = kind; t.classList.add('is-on');
+    kind === 'error' ? sfx.err() : sfx.ok();
     clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('is-on'), 3200);
   };
   const fail = err => {
@@ -85,8 +119,13 @@
     el.className = 'sheet';
     el.innerHTML = `<div class="sheet__panel" role="dialog" aria-modal="true" aria-label="${esc(title)}">
       <div class="sheet__head"><h2>${esc(title)}</h2><button type="button" class="icon-btn" data-close aria-label="Cerrar"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>${html}</div>`;
-    const close = () => { el.remove(); document.removeEventListener('keydown', onKey); };
+    const close = () => {
+      document.removeEventListener('keydown', onKey);
+      if (el.classList.contains('is-closing')) return;
+      el.classList.add('is-closing'); setTimeout(() => el.remove(), 200);
+    };
     const onKey = e => { if (e.key === 'Escape') close(); };
+    sfx.open();
     el.addEventListener('click', e => { if (e.target === el || e.target.closest('[data-close]')) close(); });
     document.addEventListener('keydown', onKey);
     document.body.appendChild(el);
@@ -413,7 +452,7 @@
     marcarArea(view);
     // Contenedor nuevo en cada vista: así no se acumulan los eventos de vistas anteriores
     const fresh = main.cloneNode(false); main.replaceWith(fresh); main = fresh;
-    main.innerHTML = '<p class="empty">Cargando…</p>';
+    main.innerHTML = '<div class="skel" aria-label="Cargando…" role="status"><i></i><i></i><i></i><i></i></div>';
     window.scrollTo(0, 0);
     VIEWS[view](arg).then(() => { countUp(main); guiaAuto(view); }).catch(fail);
   }
@@ -425,9 +464,22 @@
     const v = $$('[data-view]', grupos[Number(b.dataset.area)]).find(x => !x.hasAttribute('data-admin') || S.isAdmin);
     if (v) go(v.dataset.view);
   }));
+  const gthumb = document.createElement('span');
+  gthumb.className = 'gnav__thumb'; gthumb.setAttribute('aria-hidden', 'true');
+  $('.gnav').prepend(gthumb); $('.gnav').classList.add('has-thumb');
+  const moverGnav = instant => {
+    const b = $('.gnav .is-active');
+    if (!b || !b.offsetWidth) { gthumb.style.opacity = '0'; return; }
+    gthumb.classList.toggle('is-instant', !!instant || gthumb.style.opacity !== '1');
+    gthumb.style.opacity = '1'; gthumb.style.width = b.offsetWidth + 'px'; gthumb.style.transform = `translateX(${b.offsetLeft - 5}px)`;
+  };
+  let gnavT; addEventListener('resize', () => { clearTimeout(gnavT); gnavT = setTimeout(() => moverGnav(true), 120); });
   function marcarArea(view) {
     const g = $(`.tabs [data-view="${view}"]`)?.closest('.tabs__group');
+    const cambio = g && !g.classList.contains('is-current');
     grupos.forEach((x, i) => { x.classList.toggle('is-current', x === g); $(`.gnav [data-area="${i}"]`)?.classList.toggle('is-active', x === g); });
+    if (cambio) $('.tabs').classList.remove('is-swap'), void $('.tabs').offsetWidth, $('.tabs').classList.add('is-swap');
+    moverGnav(false);
   }
   $('[data-bell]').addEventListener('click', () => go('citas'));
   $('[data-action="buscar"]').addEventListener('click', () => { S.enfocarBusqueda = true; go('placas'); });
@@ -451,6 +503,7 @@
       <p class="apar__t">Modo</p>${segs('modo', { claro: 'Claro', oscuro: 'Oscuro', auto: 'Automático' })}
       <p class="apar__t">Tamaño del texto</p>${segs('texto', { chico: 'Chico', normal: 'Normal', grande: 'Grande' })}
       <p class="apar__t">Fondo</p>${segs('fondo', { liso: 'Liso', color: 'Con color', vidrio: 'Vidrio' })}
+      <p class="apar__t">Sonidos</p>${segs('sonido', { si: 'Activados', no: 'Silencio' })}
       <div class="apar__prev"><button type="button" class="btn btn--sm">Así se ven</button><button type="button" class="btn btn--sm btn--glass">los botones</button></div>
       <button type="button" class="btn btn--glass btn--block" data-reset style="margin-top:12px">Volver a como venía</button>
       <p class="muted" style="font-size:.78rem;margin:10px 0 0">Se guarda en tu cuenta: cada quien tiene la suya.</p></div>`);

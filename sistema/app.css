@@ -748,3 +748,63 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 @media (min-width: 900px) and (max-width: 1023px) {
   .topacts { display: none; }
 }
+
+/* =========================================================
+   Riel alineado + transiciones
+   ========================================================= */
+@media (min-width: 900px) {
+  /* Cada sección centrada: ícono arriba y nombre abajo, en la misma línea */
+  .app .tabs .tabs__group.is-current { width: 100%; justify-items: center; }
+  .app .tabs button[data-view] { width: 68px; margin: 0 auto; justify-content: center; justify-items: center; align-content: start; }
+  .app .tabs button[data-view] .tab__l { width: 100%; text-align: center; transition: color .2s; }
+  /* Sin recuadro al hacer clic; con teclado, anillo alrededor del círculo */
+  .app .tabs button[data-view]:focus { outline: none; }
+  .app .tabs button[data-view]:focus-visible svg { outline: 3px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 2px; }
+  /* El círculo activo "brota" */
+  .app .tabs button[data-view].is-active svg { animation: railPop .5s var(--spring); }
+  .app .tabs button[data-view]:active svg { transform: scale(.9); }
+  .app .tabs button[data-view] svg { transition: background-color .25s, color .25s, box-shadow .25s, transform .15s; }
+  /* Al cambiar de área, las secciones entran escalonadas */
+  .app .tabs.is-swap .tabs__group.is-current > button { animation: railIn .45s var(--spring) both; }
+  .app .tabs.is-swap .tabs__group.is-current > button:nth-of-type(2) { animation-delay: .04s; }
+  .app .tabs.is-swap .tabs__group.is-current > button:nth-of-type(3) { animation-delay: .08s; }
+  .app .tabs.is-swap .tabs__group.is-current > button:nth-of-type(4) { animation-delay: .12s; }
+  .app .tabs.is-swap .tabs__group.is-current > button:nth-of-type(n+5) { animation-delay: .16s; }
+
+  /* Píldora negra que se desliza entre áreas */
+  .gnav { position: relative; }
+  .gnav button { position: relative; z-index: 1; transition: color .25s; }
+  .gnav.has-thumb button.is-active { background: transparent; }
+  .gnav__thumb { position: absolute; z-index: 0; top: 5px; left: 5px; height: calc(100% - 10px); border-radius: 999px; background: var(--ink); opacity: 0;
+    transition: transform .5s var(--spring), width .5s var(--spring), opacity .2s; pointer-events: none; }
+  .gnav__thumb.is-instant { transition: none; }
+
+  /* Tarjetas que se pueden tocar se elevan un poco */
+  .tile { transition: transform .35s var(--spring), box-shadow .35s; }
+  .tile:hover { transform: translateY(-3px); }
+}
+@keyframes railPop { 0% { transform: scale(.7); } 60% { transform: scale(1.08); } 100% { transform: scale(1); } }
+@keyframes railIn { from { opacity: 0; transform: translateY(8px) scale(.96); } }
+
+/* Botones: se hunden al presionar */
+.btn, .icon-btn, .chip, .seg button { transition: transform .15s ease-out, background-color .2s, color .2s, box-shadow .2s; }
+.btn:active, .chip:active, .seg button:active { transform: scale(.96); }
+
+/* Esqueleto con brillo mientras carga (aparece solo si tarda) */
+.skel { display: grid; gap: 14px; padding-top: 6px; animation: skelIn .3s .15s both; }
+.skel i { display: block; height: 120px; border-radius: var(--radius, 22px); background: linear-gradient(100deg, var(--card) 30%, color-mix(in srgb, var(--card) 70%, var(--card-2)) 50%, var(--card) 70%) 0 0 / 300% 100%; box-shadow: var(--shadow); animation: skelShine 1.3s linear infinite; }
+.skel i:first-child { height: 48px; width: 45%; box-shadow: none; }
+.skel i:nth-child(2) { height: 150px; }
+@keyframes skelIn { from { opacity: 0; } }
+@keyframes skelShine { from { background-position: 100% 0; } to { background-position: -50% 0; } }
+
+/* Hojas: también se van con animación */
+.sheet.is-closing { animation: fadeOut .2s ease-in forwards; }
+.sheet.is-closing .sheet__panel { animation: sheetOut .2s ease-in forwards; }
+@keyframes fadeOut { to { opacity: 0; } }
+@keyframes sheetOut { to { transform: translateY(30px) scale(.98); opacity: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .gnav__thumb { transition: none; }
+  .skel i { animation: none; }
+}
