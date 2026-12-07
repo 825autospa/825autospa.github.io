@@ -225,7 +225,8 @@
       await loadCatalogs();
       show('app');
       vigilarCitas(); clearInterval(S.vigia); S.vigia = setInterval(vigilarCitas, 45000);
-      go((location.hash || '#hoy').slice(1));
+      aplicarMenu();
+      go(location.hash.length > 1 ? location.hash.slice(1) : menuPrefs().inicio);
     } catch (err) { fail(err); show('auth'); }
     finally { booting = false; }
   }
@@ -238,6 +239,7 @@
     ],
     hoy: [
       { t: '¡Bienvenido al sistema de 825 AutoSpa!', d: 'Te enseño en un minuto cómo se usa. Cada sección tiene su propia guía que sale solo la primera vez. Puedes saltarla cuando quieras.' },
+      { el: ['.qa-btn', '.fab'], t: 'Acciones rápidas', d: 'Con “+” recibes o entregas un auto, apartas una cita, vendes o anotas un cliente desde cualquier pantalla.' },
       { el: ['.gnav', '.tabs'], t: 'El menú', d: 'Arriba eliges el área (día a día, clientes, equipo, negocio, configuración) y a la izquierda sus secciones. En el celular, lo demás está en “Más”.' },
       { el: '.dash__bal', t: 'Lo que llevas hoy', d: 'El dinero del día comparado con ayer y separado por forma de pago. Desde aquí también registras un lavado o vendes un producto.' },
       { el: '.dash__st', t: 'Tarjetas rápidas', d: 'Toca cualquier tarjeta para ir directo: autos lavados, productos vendidos, citas por atender y clientes a los que toca recordar.' },
@@ -454,14 +456,17 @@
     const fresh = main.cloneNode(false); main.replaceWith(fresh); main = fresh;
     main.innerHTML = '<div class="skel" aria-label="Cargando…" role="status"><i></i><i></i><i></i><i></i></div>';
     window.scrollTo(0, 0);
-    VIEWS[view](arg).then(() => { countUp(main); guiaAuto(view); }).catch(fail);
+    VIEWS[view](arg).then(() => {
+      countUp(main);
+      if (S.despues) { const d = S.despues; S.despues = null; $(d, main)?.click(); } else guiaAuto(view);
+    }).catch(fail);
   }
   $$('.tabs [data-view], .topnav [data-view]').forEach(b => b.addEventListener('click', () => go(b.dataset.view)));
   // Áreas arriba (como el diseño de referencia): cada una abre su primera sección
   const grupos = $$('.tabs .tabs__group');
   $('.gnav').innerHTML = grupos.map((g, i) => `<button type="button" data-area="${i}"${g.hasAttribute('data-admin') ? ' data-admin' : ''}>${esc($('.tabs__title', g).textContent)}</button>`).join('');
   $$('.gnav [data-area]').forEach(b => b.addEventListener('click', () => {
-    const v = $$('[data-view]', grupos[Number(b.dataset.area)]).find(x => !x.hasAttribute('data-admin') || S.isAdmin);
+    const v = $$('[data-view]', grupos[Number(b.dataset.area)]).find(x => (!x.hasAttribute('data-admin') || S.isAdmin) && !x.classList.contains('is-oculta'));
     if (v) go(v.dataset.view);
   }));
   const gthumb = document.createElement('span');
@@ -482,6 +487,137 @@
     moverGnav(false);
   }
   $('[data-bell]').addEventListener('click', () => go('citas'));
+
+  // ---------- Menú personalizado (cada quien: qué ver, orden, barra del celular e inicio) ----------
+  const CORTO = { hoy: 'Hoy', registrar: 'Registrar', citas: 'Citas', placas: 'Placas', ventas: 'Vender', clientes: 'Clientes', regresar: 'Regresen',
+    asistencia: 'Asistencia', horarios: 'Horarios', empleados: 'Equipo', caja: 'Caja', inventario: 'Inventario', historial: 'Historial', reportes: 'Reportes', pagina: 'Mi página', ajustes: 'Ajustes' };
+  const BARRA_DEF = ['hoy', 'registrar', 'citas', 'clientes'];
+  const MAX_BARRA = 4;
+  $$('.tabs [data-view]').forEach(b => { if (!$('.tab__s', b)) b.insertAdjacentHTML('beforeend', `<span class="tab__s">${CORTO[b.dataset.view] || $('.tab__l', b).textContent}</span>`); });
+  const ORIGINAL = grupos.map(g => $$('[data-view]', g).map(b => b.dataset.view));
+  const permitido = v => !ADMIN_ONLY.includes(v) || S.isAdmin;
+  const nombreDe = v => $(`.tabs [data-view="${v}"] .tab__l`)?.textContent || v;
+  function menuPrefs() {
+    const m = window.Apariencia.get().menu || {};
+    return {
+      inicio: VIEWS[m.inicio] && permitido(m.inicio) ? m.inicio : 'hoy',
+      ocultas: Array.isArray(m.ocultas) ? m.ocultas.filter(v => v !== 'hoy') : [],
+      orden: m.orden && typeof m.orden === 'object' ? m.orden : {},
+      barra: Array.isArray(m.barra) && m.barra.length ? m.barra.slice(0, MAX_BARRA) : BARRA_DEF,
+    };
+  }
+  function aplicarMenu() {
+    const m = menuPrefs();
+    grupos.forEach((g, i) => {
+      const orden = Array.isArray(m.orden[i]) ? m.orden[i] : [];
+      const pos = v => { const k = orden.indexOf(v); return k < 0 ? 100 + ORIGINAL[i].indexOf(v) : k; };
+      const bs = $$('[data-view]', g).sort((a, b) => pos(a.dataset.view) - pos(b.dataset.view));
+      bs.forEach(b => { g.appendChild(b); b.classList.toggle('is-oculta', m.ocultas.includes(b.dataset.view)); });
+      const vacia = !bs.some(b => !b.classList.contains('is-oculta') && permitido(b.dataset.view));
+      g.classList.toggle('is-vacia', vacia);
+      const gb = $(`.gnav [data-area="${i}"]`); if (gb) gb.hidden = vacia;
+    });
+    // Barra del celular: las elegidas, en su orden
+    const barra = m.barra.filter(v => permitido(v) && !m.ocultas.includes(v));
+    if (!barra.length) barra.push('hoy');
+    $$('.tabs [data-view]').forEach(b => {
+      const k = barra.indexOf(b.dataset.view);
+      b.toggleAttribute('data-main', k >= 0); b.style.order = k >= 0 ? String(k) : '';
+    });
+    if (S.view) marcarArea(S.view);
+  }
+  const guardarMenu = menu => { guardarApariencia({ ...window.Apariencia.get(), menu }); aplicarMenu(); };
+
+  const editarMenu = () => {
+    const { el } = sheet('Personalizar menú', '<div class="menued"></div>');
+    const box = $('.menued', el);
+    const pintar = () => {
+      const m = menuPrefs();
+      const vistas = grupos.map((g, i) => $$('[data-view]', g).map(b => b.dataset.view).filter(permitido));
+      box.innerHTML = `
+        <label class="field"><span>Al entrar, empezar en</span><select name="inicio">${vistas.flat().filter(v => !m.ocultas.includes(v)).map(v => `<option value="${v}" ${v === m.inicio ? 'selected' : ''}>${esc(nombreDe(v))}</option>`).join('')}</select></label>
+        <p class="muted menued__help">Apaga las secciones que no usas, cambia su orden con las flechas y marca con <b>★</b> hasta ${MAX_BARRA} para la barra de abajo del celular.</p>
+        ${vistas.map((vs, i) => vs.length ? `<p class="apar__t">${esc($('.tabs__title', grupos[i]).textContent)}</p>
+          <ul class="menued__list" data-g="${i}">${vs.map((v, k) => { const oculta = m.ocultas.includes(v), estrella = m.barra.includes(v);
+            return `<li class="menued__item ${oculta ? 'is-off' : ''}" data-v="${v}">
+              <span class="menued__ic" aria-hidden="true">${$(`.tabs [data-view="${v}"] svg`).outerHTML}</span>
+              <span class="menued__name">${esc(nombreDe(v))}</span>
+              <button type="button" class="menued__star" data-act="star" aria-pressed="${estrella}" aria-label="${estrella ? 'Quitar de' : 'Poner en'} la barra del celular: ${esc(nombreDe(v))}" ${oculta ? 'disabled' : ''}>★</button>
+              <button type="button" class="menued__mv" data-act="up" aria-label="Subir ${esc(nombreDe(v))}" ${k === 0 ? 'disabled' : ''}>↑</button>
+              <button type="button" class="menued__mv" data-act="down" aria-label="Bajar ${esc(nombreDe(v))}" ${k === vs.length - 1 ? 'disabled' : ''}>↓</button>
+              <label class="switch" title="${v === 'hoy' ? 'El Resumen siempre se muestra' : 'Mostrar en el menú'}"><input type="checkbox" data-act="ver" ${oculta ? '' : 'checked'} ${v === 'hoy' ? 'disabled' : ''} aria-label="Mostrar ${esc(nombreDe(v))}"><i></i></label>
+            </li>`; }).join('')}</ul>` : '').join('')}
+        <button type="button" class="btn btn--glass btn--block" data-reset style="margin-top:16px">Volver al menú original</button>`;
+    };
+    box.addEventListener('change', e => {
+      const m = menuPrefs();
+      if (e.target.name === 'inicio') { guardarMenu({ ...m, inicio: e.target.value }); toast(`Al entrar empezarás en ${nombreDe(e.target.value)}`); return; }
+      if (e.target.dataset.act === 'ver') {
+        const v = e.target.closest('[data-v]').dataset.v;
+        const ocultas = e.target.checked ? m.ocultas.filter(x => x !== v) : [...m.ocultas, v];
+        const barra = m.barra.filter(x => !ocultas.includes(x));
+        guardarMenu({ ...m, ocultas, barra: barra.length ? barra : ['hoy'], inicio: ocultas.includes(m.inicio) ? 'hoy' : m.inicio });
+        pintar();
+      }
+    });
+    box.addEventListener('click', e => {
+      const b = e.target.closest('[data-act]'); if (!b || b.dataset.act === 'ver') { if (e.target.closest('[data-reset]')) { guardarMenu({}); pintar(); toast('Menú como al principio'); } return; }
+      const m = menuPrefs(), li = b.closest('[data-v]'), v = li.dataset.v;
+      if (b.dataset.act === 'star') {
+        let barra = [...m.barra];
+        if (barra.includes(v)) { if (barra.length === 1) return toast('La barra necesita al menos una sección', 'error'); barra = barra.filter(x => x !== v); }
+        else { if (barra.length >= MAX_BARRA) return toast(`Máximo ${MAX_BARRA} en la barra: quita una estrella primero`, 'error'); barra.push(v); }
+        guardarMenu({ ...m, barra });
+      } else {
+        const i = Number(li.closest('[data-g]').dataset.g);
+        const lista = $$('[data-view]', grupos[i]).map(x => x.dataset.view);
+        const k = lista.indexOf(v), j = b.dataset.act === 'up' ? k - 1 : k + 1;
+        if (j < 0 || j >= lista.length) return;
+        [lista[k], lista[j]] = [lista[j], lista[k]];
+        guardarMenu({ ...m, orden: { ...m.orden, [i]: lista } });
+      }
+      pintar();
+      $(`[data-v="${v}"] [data-act="${b.dataset.act}"]`, box)?.focus();
+    });
+    pintar();
+  };
+  document.addEventListener('click', e => { if (e.target.closest('[data-action="menu"]')) { $('.sheet')?.remove(); editarMenu(); } });
+
+  // ---------- Acciones rápidas ("+ Nuevo") ----------
+  const accionesRapidas = () => {
+    const acc = [
+      ['recibir', '🚗', 'Recibir auto', 'Placas, fotos y cobro'],
+      ['entregar', '✅', 'Entregar auto', 'Revisa cómo llegó'],
+      ['cita', '📅', 'Nueva cita', 'Apartar un horario'],
+      ['vender', '🛍️', 'Vender producto', 'Aromatizantes y más'],
+      ['cliente', '👤', 'Anotar cliente', 'Para recordarle su lavado'],
+      ...(S.isAdmin ? [['gasto', '💸', 'Anotar gasto', 'Lo que salió de la caja']] : []),
+    ];
+    const { el, close } = sheet('¿Qué quieres hacer?', `<div class="qa">${acc.map(([k, ic, t, d]) => `<button type="button" class="qa__btn" data-qa="${k}"><i aria-hidden="true">${ic}</i><b>${t}</b><small>${d}</small></button>`).join('')}</div><div class="qa__local" hidden></div>`);
+    const ir = (view, despues) => { close(); S.despues = despues || null; go(view); };
+    el.addEventListener('click', async e => {
+      const b = e.target.closest('[data-qa]'); if (!b) return;
+      const k = b.dataset.qa;
+      if (k === 'recibir') return ir('registrar');
+      if (k === 'cita') return ir('citas', '#nuevaCita');
+      if (k === 'vender') return ir('ventas');
+      if (k === 'cliente') return ir('clientes', '#nuevoRec');
+      if (k === 'gasto') return ir('caja', '#nuevoGasto');
+      // Entregar: si hay uno, directo; si hay varios, se elige la placa
+      b.disabled = true;
+      const { data, error } = await db.rpc('autos_en_local');
+      b.disabled = false;
+      if (error) return fail(faltaPlacasSql(error) ? new Error(SQL_PLACAS) : error);
+      const listo = () => { if (['hoy', 'placas'].includes(S.view)) go(S.view, S.arg); };
+      if (!data.length) return toast('No hay autos esperando en el local');
+      if (data.length === 1) { close(); return entregar(data[0], listo); }
+      const box = $('.qa__local', el); box.hidden = false;
+      box.innerHTML = `<p class="apar__t">¿Cuál se entrega?</p><div class="qa__autos">${data.map(l => `<button type="button" class="qa__auto" data-id="${l.id}"><span class="placa">${esc(l.placas || '—')}</span><small>${esc(l.vehiculo || TIPOS[l.tipo_vehiculo] || '')} · llegó ${horaCorta(l.fecha)}</small></button>`).join('')}</div>`;
+      box.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      box.onclick = ev => { const a = ev.target.closest('[data-id]'); if (!a) return; close(); entregar(data.find(x => x.id === Number(a.dataset.id)), listo); };
+    });
+  };
+  $$('[data-action="rapido"]').forEach(b => b.addEventListener('click', accionesRapidas));
   $('[data-action="buscar"]').addEventListener('click', () => { S.enfocarBusqueda = true; go('placas'); });
   $$('[data-go-view]').forEach(b => b.addEventListener('click', () => go(b.dataset.goView)));
   // En computadora el riel solo muestra íconos: el nombre sale al pasar el mouse
@@ -504,6 +640,8 @@
       <p class="apar__t">Tamaño del texto</p>${segs('texto', { chico: 'Chico', normal: 'Normal', grande: 'Grande' })}
       <p class="apar__t">Fondo</p>${segs('fondo', { liso: 'Liso', color: 'Con color', vidrio: 'Vidrio' })}
       <p class="apar__t">Sonidos</p>${segs('sonido', { si: 'Activados', no: 'Silencio' })}
+      <p class="apar__t">Menú</p>
+      <button type="button" class="btn btn--glass btn--block" data-action="menu">☰ Personalizar menú: secciones, orden e inicio</button>
       <div class="apar__prev"><button type="button" class="btn btn--sm">Así se ven</button><button type="button" class="btn btn--sm btn--glass">los botones</button></div>
       <button type="button" class="btn btn--glass btn--block" data-reset style="margin-top:12px">Volver a como venía</button>
       <p class="muted" style="font-size:.78rem;margin:10px 0 0">Se guarda en tu cuenta: cada quien tiene la suya.</p></div>`);
@@ -527,7 +665,7 @@
   $$('[data-action="mas"]').forEach(b => b.addEventListener('click', () => {
     const grupos = $$('.tabs .tabs__group').filter(g => getComputedStyle(g).display !== 'none' || !g.hasAttribute('data-admin') || S.isAdmin);
     const { el, close } = sheet('Secciones', `<div class="mas">${grupos.map(g => {
-      const bs = $$('[data-view]', g).filter(x => !x.hasAttribute('data-admin') || S.isAdmin);
+      const bs = $$('[data-view]', g).filter(x => (!x.hasAttribute('data-admin') || S.isAdmin) && !x.classList.contains('is-oculta'));
       return bs.length ? `<p class="tabs__title">${esc($('.tabs__title', g).textContent)}</p><div class="mas__grid">${bs.map(x => `<button type="button" class="mas__btn ${x.dataset.view === S.view ? 'is-active' : ''}" data-v="${x.dataset.view}">${$('svg', x).outerHTML}<span>${esc($('.tab__l', x).textContent)}</span></button>`).join('')}</div>` : '';
     }).join('')}</div>`);
     el.addEventListener('click', e => { const x = e.target.closest('[data-v]'); if (x) { close(); go(x.dataset.v); } });

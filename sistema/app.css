@@ -808,3 +808,80 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
   .gnav__thumb { transition: none; }
   .skel i { animation: none; }
 }
+
+/* =========================================================
+   El color elegido en todo el sistema
+   ========================================================= */
+.gnav__thumb { background: var(--accent) !important; box-shadow: 0 8px 20px -10px var(--accent-glow); }
+.gnav button.is-active { color: var(--on-accent) !important; }
+@media (min-width: 900px) {
+  .app .tabs button[data-view] { order: 0 !important; }
+  .dash__btns .btn:not(.btn--glass) { background: var(--accent); color: var(--on-accent); box-shadow: 0 12px 24px -12px var(--accent-glow); }
+  .dash__btns .btn:not(.btn--glass):hover { background: var(--accent-hover); }
+  .dash__btns .btn--glass { background: var(--accent-tint); color: var(--accent-text); box-shadow: none; }
+}
+.icon-btn--round:hover { color: var(--accent-text); }
+:root[data-fondo="vidrio"] .app .tabs, :root[data-fondo="vidrio"] .icon-btn--round {
+  background: color-mix(in srgb, var(--card) 62%, transparent);
+  -webkit-backdrop-filter: saturate(180%) blur(24px); backdrop-filter: saturate(180%) blur(24px);
+}
+
+/* =========================================================
+   Menú personalizado
+   ========================================================= */
+.tabs [data-view].is-oculta, .tabs .tabs__group.is-vacia, .gnav [data-area][hidden] { display: none !important; }
+@media (max-width: 899px) { .tabs .tab-more { order: 99; } }
+.menued__help { margin: 4px 0 6px; font-size: .84rem; }
+.menued__list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.menued__item { display: grid; grid-template-columns: 36px 1fr auto auto auto auto; align-items: center; gap: 6px; padding: 6px 8px 6px 6px; border-radius: 14px; background: var(--card-2); transition: opacity .2s; }
+.menued__item.is-off { opacity: .55; }
+.menued__ic { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--card); }
+.menued__ic svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.menued__name { font-weight: 600; font-size: .9rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menued__star, .menued__mv { width: 34px; height: 34px; border: 0; border-radius: 50%; background: transparent; color: var(--muted); font: inherit; font-size: 1rem; cursor: pointer; }
+.menued__star[aria-pressed="true"] { color: var(--accent); background: var(--accent-tint); }
+.menued__star:disabled, .menued__mv:disabled { opacity: .3; cursor: default; }
+.menued__mv:not(:disabled):hover, .menued__star:not(:disabled):hover { background: var(--card); color: var(--text); }
+/* Interruptor estilo iOS */
+.switch { position: relative; display: inline-block; width: 46px; height: 28px; margin-left: 4px; flex: none; }
+.switch input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; z-index: 1; }
+.switch i { position: absolute; inset: 0; border-radius: 999px; background: rgba(120, 120, 128, .32); transition: background-color .25s; }
+.switch i::after { content: ""; position: absolute; top: 2px; left: 2px; width: 24px; height: 24px; border-radius: 50%; background: #fff; box-shadow: 0 2px 6px rgba(0, 0, 0, .2); transition: transform .3s var(--spring); }
+.switch input:checked + i { background: var(--accent); }
+.switch input:checked + i::after { transform: translateX(18px); }
+.switch input:disabled { cursor: default; }
+.switch input:disabled + i { opacity: .5; }
+.switch input:focus-visible + i { outline: 3px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 2px; }
+
+/* =========================================================
+   Acciones rápidas
+   ========================================================= */
+.qa-btn { display: none; }
+@media (min-width: 900px) {
+  .qa-btn { display: inline-flex; align-items: center; gap: 6px; height: 44px; padding: 0 18px 0 14px; border: 0; border-radius: 999px;
+    background: var(--accent); color: var(--on-accent); font: inherit; font-size: .88rem; font-weight: 700; cursor: pointer; box-shadow: 0 10px 22px -10px var(--accent-glow);
+    transition: transform .15s, background-color .2s; }
+  .qa-btn:hover { background: var(--accent-hover); }
+  .qa-btn:active { transform: scale(.95); }
+  .qa-btn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; }
+  .fab { display: none !important; }
+}
+@media (min-width: 900px) and (max-width: 1099px) { .qa-btn span { display: none; } .qa-btn { width: 44px; padding: 0; justify-content: center; } }
+.fab { position: fixed; z-index: 34; right: 14px; bottom: calc(92px + env(safe-area-inset-bottom)); display: grid; place-items: center; width: 56px; height: 56px; border: 0; border-radius: 50%;
+  background: var(--accent); color: var(--on-accent); box-shadow: 0 14px 30px -10px var(--accent-glow), 0 4px 12px rgba(0, 0, 0, .15); cursor: pointer; transition: transform .2s var(--spring); }
+.fab:active { transform: scale(.9); }
+.fab svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; }
+@media (max-width: 899px) { .tour-help { right: auto; left: 14px; } }
+.qa { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+.qa__btn { display: grid; justify-items: start; gap: 2px; padding: 16px; border: 0; border-radius: 18px; background: var(--card-2); color: var(--text); font: inherit; text-align: left; cursor: pointer;
+  transition: transform .15s, background-color .2s, box-shadow .2s; }
+.qa__btn:hover { background: var(--accent-tint); }
+.qa__btn:active { transform: scale(.97); }
+.qa__btn i { font-style: normal; font-size: 1.6rem; line-height: 1; margin-bottom: 6px; }
+.qa__btn b { font-size: .98rem; }
+.qa__btn small { color: var(--muted); font-size: .78rem; }
+.qa__btn:disabled { opacity: .6; cursor: wait; }
+.qa__autos { display: grid; gap: 8px; }
+.qa__auto { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 0; border-radius: 14px; background: var(--card-2); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.qa__auto:hover { background: var(--accent-tint); }
+.qa__auto small { color: var(--muted); }

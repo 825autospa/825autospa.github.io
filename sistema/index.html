@@ -13,9 +13,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,700..900&family=Inter:wght@400..800&display=swap">
-  <script src="../js/paletas.js?v=45"></script>
-  <script src="apariencia.js?v=45"></script>
-  <link rel="stylesheet" href="app.css?v=45">
+  <script src="../js/paletas.js?v=46"></script>
+  <script src="apariencia.js?v=46"></script>
+  <link rel="stylesheet" href="app.css?v=46">
 </head>
 <body>
 
@@ -60,6 +60,7 @@
       </a>
       <nav class="pill gnav" aria-label="Áreas del sistema"></nav>
       <div class="topacts">
+        <button class="qa-btn" type="button" data-action="rapido" aria-label="Acciones rápidas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Nuevo</span></button>
         <button class="icon-btn icon-btn--round" type="button" data-action="buscar" aria-label="Buscar por placa" title="Buscar por placa"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg></button>
         <button class="icon-btn icon-btn--round bell" type="button" data-view="citas" data-bell aria-label="Citas por confirmar" title="Citas por confirmar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg></button>
       </div>
@@ -104,7 +105,8 @@
       <button type="button" class="tab-more" data-action="mas" aria-label="Más secciones"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg><span class="tab__s">Más</span></button>
     </nav>
 
-    <button class="tour-help" type="button" data-action="guia" aria-label="Cómo funciona esta sección"><span aria-hidden="true">?</span><b>Cómo funciona</b></button>
+    <button class="fab" type="button" data-action="rapido" aria-label="Acciones rápidas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+  <button class="tour-help" type="button" data-action="guia" aria-label="Cómo funciona esta sección"><span aria-hidden="true">?</span><b>Cómo funciona</b></button>
     <main class="main" id="main" tabindex="-1">
       <!-- Cada sección la dibuja app.js -->
     </main>
@@ -124,7 +126,7 @@
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
   <script>try{document.documentElement.dataset.theme=localStorage.getItem("tema825")||"light"}catch(e){}</script>
-  <script src="../js/config.js?v=45"></script>
-  <script src="app.js?v=45"></script>
+  <script src="../js/config.js?v=46"></script>
+  <script src="app.js?v=46"></script>
 </body>
 </html>
