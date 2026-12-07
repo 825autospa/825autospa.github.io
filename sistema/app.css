@@ -687,3 +687,4 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .visitas p { margin: 4px 0 0; font-size: .88rem; }
 .visita__top { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .llegada .chip:not([aria-pressed="true"]) { background: var(--card); }
+#enLocal .chip-sm { text-transform: none; }

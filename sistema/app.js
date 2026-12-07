@@ -231,7 +231,7 @@
       { el: '#nuevoRec', t: 'Anotar cliente', d: 'También se anotan solos cuando escanean el QR de la lona o cuando registras un lavado con teléfono.' },
     ],
     historial: [
-      { el: '#hf', t: 'Buscar lavados', d: 'Filtra por fechas, placas, cliente o empleado para encontrar cualquier lavado anterior.' },
+      { el: '#hf', t: 'Buscar lavados', d: 'Filtra por fechas, empleado o servicio. Toca una placa para ver todo el historial de ese auto.' },
       { el: '#csv', t: 'Descargar', d: 'Baja la lista en un archivo que se abre en Excel.' },
     ],
     inventario: [
@@ -707,6 +707,7 @@
   VIEWS.placas = async (q = '') => {
     q = normPlaca(q);
     const loc = await db.rpc('autos_en_local');
+    if (loc.error && !faltaPlacasSql(loc.error)) throw loc.error;
     const sinSql = !!loc.error, autos = loc.data || [];
     let res = [];
     if (q) {
@@ -771,7 +772,7 @@
       ${c ? `<p class="card" style="padding:12px 14px">Cita de <strong>${esc(c.cliente_nombre)}</strong> · ${fmtTime(c.hora)}</p>` : ''}
       <form class="card" id="lavForm" autocomplete="off">
         <div class="grid2">
-          <label class="field field--placa"><span>Placas <b class="req">obligatorias</b></span><input name="placas" required maxlength="14" autocapitalize="characters" placeholder="ABC-123-D" aria-describedby="placaHist"></label>
+          <label class="field field--placa"><span>Placas <b class="req">obligatorias</b></span><input name="placas" required maxlength="14" autocapitalize="characters" placeholder="ABC123D" aria-describedby="placaHist"></label>
           <label class="field"><span>Vehículo</span><input name="vehiculo" maxlength="80" placeholder="Marca, modelo, color" value="${esc(c?.vehiculo || '')}"></label>
         </div>
         <div class="placa-hist" id="placaHist" hidden></div>
@@ -1017,7 +1018,7 @@
             ${x.leido ? '' : '<button type="button" class="btn btn--sm btn--glass" data-cact="leido">Marcar leído</button>'}
             ${S.isAdmin ? '<button type="button" class="btn btn--sm btn--danger" data-cact="borrar">Borrar</button>' : ''}
           </div></li>`).join('')}</ul>` : '<p class="empty">Aún no hay comentarios. Llegan desde el QR del local.</p>'}</section>
-      <p class="muted">Página del QR: <a href="${SITE}cliente.html" target="_blank" rel="noopener">${SITE}cliente.html</a> · <a href="${SITE}lona.html" target="_blank" rel="noopener">Diseño para imprimir (lona)</a></p>`;
+      <p class="muted" style="overflow-wrap:anywhere">Página del QR: <a href="${SITE}cliente.html" target="_blank" rel="noopener">${SITE}cliente.html</a> · <a href="${SITE}lona.html" target="_blank" rel="noopener">Diseño para imprimir (lona)</a></p>`;
 
     main.addEventListener('click', async e => {
       const b = e.target.closest('[data-ract], [data-cact]'); if (!b) return;
