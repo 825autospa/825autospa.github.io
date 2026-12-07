@@ -176,6 +176,8 @@
       if (error) throw error;
       if (!me || !me.id) { $('.pending-email').textContent = session.user.email; show('pending'); return; }
       S.me = me; S.isAdmin = me.rol === 'admin';
+      const meta = session.user.user_metadata || {};
+      S.guias = new Set(Array.isArray(meta.guias) ? meta.guias : []); S.guiasOff = !!meta.guias_off;
       document.body.classList.toggle('is-admin', S.isAdmin);
       $('.me-name').textContent = me.nombre;
       $('.topbar__avatar').textContent = me.nombre.trim()[0].toUpperCase();
@@ -265,8 +267,20 @@
       { el: '#nuevoServ', t: 'Servicios y precios', d: 'Lo que cambies aquí se actualiza también en la página de agendar.' },
     ],
   };
-  const tourVisto = v => { try { return localStorage.getItem('guia825:' + v) === '1'; } catch (e) { return true; } };
-  const tourMarcar = v => { try { localStorage.setItem('guia825:' + v, '1'); } catch (e) { /* sin memoria */ } };
+  // Lo visto se guarda en el aparato y en la cuenta (así no se repite en otro celular o si se borra el navegador)
+  const local = k => { try { return localStorage.getItem(k) === '1'; } catch (e) { return false; } };
+  const tourVisto = v => S.guiasOff || local('guia825:off') || S.guias?.has(v) || local('guia825:' + v);
+  const guardarGuias = data => { try { db.auth.updateUser({ data }).catch(() => {}); } catch (e) { /* sin conexión */ } };
+  const tourMarcar = v => {
+    try { localStorage.setItem('guia825:' + v, '1'); } catch (e) { /* sin memoria */ }
+    if (!S.guias) S.guias = new Set();
+    if (!S.guias.has(v)) { S.guias.add(v); guardarGuias({ guias: [...S.guias] }); }
+  };
+  const apagarGuias = () => {
+    S.guiasOff = true;
+    try { localStorage.setItem('guia825:off', '1'); } catch (e) { /* sin memoria */ }
+    guardarGuias({ guias_off: true });
+  };
   const visible = el => { if (!el) return false; const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'; };
   const buscar = sel => {
     for (const s of [].concat(sel)) {
@@ -285,7 +299,8 @@
     ov.className = 'tour'; ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true'); ov.setAttribute('aria-label', 'Cómo funciona');
     ov.innerHTML = `<div class="tour__spot"></div><div class="tour__card"><p class="tour__step"></p><h3 class="tour__t"></h3><p class="tour__d"></p>
       <div class="tour__nav"><button type="button" class="tour__skip">Saltar</button><span class="tour__sp"></span>
-      <button type="button" class="btn btn--sm btn--glass tour__prev">Atrás</button><button type="button" class="btn btn--sm tour__next">Siguiente</button></div></div>`;
+      <button type="button" class="btn btn--sm btn--glass tour__prev">Atrás</button><button type="button" class="btn btn--sm tour__next">Siguiente</button></div>
+      <button type="button" class="tour__off">No volver a mostrar guías</button></div>`;
     document.body.appendChild(ov);
     const spot = $('.tour__spot', ov), card = $('.tour__card', ov);
     const place = () => {
@@ -323,6 +338,8 @@
     $('.tour__next', ov).addEventListener('click', next);
     $('.tour__prev', ov).addEventListener('click', prev);
     $('.tour__skip', ov).addEventListener('click', close);
+    $('.tour__off', ov).addEventListener('click', () => { apagarGuias(); close(); toast('Listo, ya no saldrán solas. El botón “Cómo funciona” las muestra cuando quieras.'); });
+    tourMarcar(view);
     addEventListener('resize', place); addEventListener('scroll', place, true); document.addEventListener('keydown', key);
     show();
   }

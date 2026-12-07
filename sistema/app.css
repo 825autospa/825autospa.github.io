@@ -417,3 +417,6 @@ td.num, th.num { text-align: right; }
 /* ---------- Que regresen ---------- */
 #regList .item.is-done { opacity: .6; }
 #regList .item.is-next { box-shadow: 0 0 0 2px var(--accent); transition: box-shadow .3s; }
+
+.tour__off { display: block; margin: 10px auto 0; padding: 4px 6px; border: 0; background: none; font: inherit; font-size: .76rem; color: var(--muted); cursor: pointer; }
+.tour__off:hover { color: var(--text); text-decoration: underline; }
