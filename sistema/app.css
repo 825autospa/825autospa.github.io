@@ -499,3 +499,140 @@ td.num, th.num { text-align: right; }
 @media (min-width: 1180px) and (max-width: 1439px) {
   .dash { grid-template-areas: "bal st" "ch side" "act act" "cit cit"; }
 }
+
+/* =========================================================
+   Estilo Apple (colores del sistema de iOS / macOS)
+   El color de acento lo pone apariencia.js según lo que elija cada quien.
+   ========================================================= */
+:root, :root[data-theme] {
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui, sans-serif;
+  --display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Segoe UI", system-ui, sans-serif;
+  --accent-soft: var(--accent-tint);
+  --radius: 18px; --radius-sm: 12px;
+}
+:root[data-theme="light"] {
+  --bg: #f2f2f7; --card: #ffffff; --card-2: #f2f2f7; --field: #f2f2f7;
+  --text: #1d1d1f; --muted: #86868b; --hairline: rgba(60, 60, 67, .1); --hairline-2: rgba(60, 60, 67, .16);
+  --ink: #1d1d1f; --on-ink: #ffffff;
+  --ok: #248a3d; --ok-soft: rgba(52, 199, 89, .14); --bad: #d70015; --bad-soft: rgba(255, 59, 48, .1); --info: #0066cc; --info-soft: rgba(0, 122, 255, .1);
+  --shadow: 0 .5px 1px rgba(0, 0, 0, .04), 0 4px 14px -6px rgba(0, 0, 0, .07);
+}
+:root[data-theme="dark"] {
+  --bg: #000000; --card: #1c1c1e; --card-2: #2c2c2e; --field: #2c2c2e;
+  --text: #f5f5f7; --muted: #98989d; --hairline: rgba(84, 84, 88, .32); --hairline-2: rgba(84, 84, 88, .5);
+  --ink: #f5f5f7; --on-ink: #1d1d1f;
+  --shadow: 0 0 0 .5px rgba(255, 255, 255, .06);
+}
+:root[data-texto="chico"] { font-size: 15px; }
+:root[data-texto="grande"] { font-size: 17.5px; }
+body { font-family: var(--font); letter-spacing: -.011em; }
+h1 { font-size: 1.75rem; letter-spacing: -.03em; font-weight: 700; }
+a { color: var(--accent-text); }
+
+/* Botones como en iOS: color de acento lleno; secundarios teñidos */
+.btn, :root[data-theme="dark"] .btn { background: var(--accent); color: var(--on-accent); }
+.btn:hover, :root[data-theme="dark"] .btn:hover { background: var(--accent-hover); }
+.btn--glass, :root[data-theme="dark"] .btn--glass { background: var(--accent-tint); color: var(--accent-text); border-color: transparent; }
+.btn--glass:hover, :root[data-theme="dark"] .btn--glass:hover { background: color-mix(in srgb, var(--accent) 20%, transparent); }
+.btn--danger, :root[data-theme="dark"] .btn--danger { background: var(--bad-soft); color: var(--bad); border-color: transparent; }
+.btn--wa { background: #34c759; border-color: #34c759; }
+.icon-btn { border-color: transparent; background: var(--card-2); }
+.icon-btn--bare { background: transparent; }
+.chip { background: var(--card-2); border-color: transparent; }
+.chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.field input:focus, .field select:focus, .field textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-tint); }
+input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
+
+/* Control segmentado de iOS */
+.seg, .dash__act .seg { padding: 2px; border-radius: 10px; background: rgba(118, 118, 128, .12); box-shadow: none; gap: 0; }
+.seg button { min-height: 30px; border-radius: 8px; color: var(--text); font-weight: 500; }
+.seg button[aria-pressed="true"], :root[data-theme="dark"] .seg button[aria-pressed="true"] { background: var(--card); color: var(--text); font-weight: 600; box-shadow: 0 3px 8px rgba(0, 0, 0, .12), 0 3px 1px rgba(0, 0, 0, .04); }
+:root[data-theme="dark"] .seg { background: rgba(118, 118, 128, .24); }
+:root[data-theme="dark"] .seg button[aria-pressed="true"] { background: #636366; }
+
+/* Tarjetas, barra y menú con material translúcido */
+.card, .tile { border-radius: var(--radius); }
+.tiles .tile:first-child, .tiles .tile:first-child strong, .tiles .tile:first-child small, .tiles .tile:first-child .sub, .tiles .tile:first-child .sub span { color: var(--on-accent); }
+.topbar { background: color-mix(in srgb, var(--bg) 72%, transparent); -webkit-backdrop-filter: saturate(180%) blur(20px); backdrop-filter: saturate(180%) blur(20px); }
+.pill { box-shadow: var(--shadow); }
+.brand__logo { background: #111113; }
+[data-badge]:not([data-badge=""])::after { color: var(--on-accent); }
+@media (min-width: 900px) {
+  .tabs button[data-view].is-active, :root[data-theme="dark"] .tabs button[data-view].is-active { background: var(--accent); color: var(--on-accent); }
+  .tabs button[data-view]:hover:not(.is-active) { background: rgba(118, 118, 128, .12); box-shadow: none; }
+  .tabs [data-view].is-active[data-badge]:not([data-badge=""])::after { background: var(--on-accent); color: var(--accent); }
+}
+@media (max-width: 899px) {
+  .tabs { background: color-mix(in srgb, var(--card) 78%, transparent); -webkit-backdrop-filter: saturate(180%) blur(20px); backdrop-filter: saturate(180%) blur(20px); }
+  .tabs button.is-active, :root[data-theme="dark"] .tabs button.is-active { background: var(--accent-tint); color: var(--accent-text); }
+}
+.mas__btn.is-active { background: var(--accent); color: var(--on-accent); }
+.tour__step { color: var(--accent-text); }
+.tour-help span { background: var(--accent); color: var(--on-accent); }
+
+/* Fondo: con color o vidrio */
+:root[data-fondo="color"] body, :root[data-fondo="vidrio"] body {
+  background:
+    radial-gradient(1100px 620px at 0% -10%, color-mix(in srgb, var(--accent) 22%, transparent), transparent 62%),
+    radial-gradient(900px 560px at 105% 8%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 60%),
+    var(--bg);
+  background-attachment: fixed;
+}
+:root[data-fondo="vidrio"] body {
+  background:
+    radial-gradient(900px 600px at 0% 0%, color-mix(in srgb, var(--accent) 38%, transparent), transparent 60%),
+    radial-gradient(800px 600px at 100% 30%, color-mix(in srgb, var(--accent) 22%, #5ac8fa 10%), transparent 60%),
+    radial-gradient(900px 700px at 40% 110%, color-mix(in srgb, var(--accent) 26%, transparent), transparent 60%),
+    var(--bg);
+  background-attachment: fixed;
+}
+:root[data-fondo="vidrio"] .card, :root[data-fondo="vidrio"] .tile:not(:first-child), :root[data-fondo="vidrio"] .pill, :root[data-fondo="vidrio"] .datebar input {
+  background: color-mix(in srgb, var(--card) 62%, transparent);
+  -webkit-backdrop-filter: saturate(180%) blur(24px); backdrop-filter: saturate(180%) blur(24px);
+  box-shadow: inset 0 0 0 .5px rgba(255, 255, 255, .45), 0 8px 30px -12px rgba(0, 0, 0, .15);
+}
+:root[data-theme="dark"][data-fondo="vidrio"] .card, :root[data-theme="dark"][data-fondo="vidrio"] .tile:not(:first-child), :root[data-theme="dark"][data-fondo="vidrio"] .pill {
+  box-shadow: inset 0 0 0 .5px rgba(255, 255, 255, .1), 0 8px 30px -12px rgba(0, 0, 0, .6);
+}
+
+/* Hoja de Apariencia */
+.apar__t { margin: 18px 0 8px; font-size: .72rem; font-weight: 600; letter-spacing: .02em; text-transform: uppercase; color: var(--muted); }
+.apar__t:first-child { margin-top: 0; }
+.swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(40px, 1fr)); gap: 10px; }
+.sw { position: relative; width: 40px; height: 40px; border-radius: 50%; border: 0; padding: 0; cursor: pointer; background: var(--c); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .08); transition: transform .15s; }
+.sw:active { transform: scale(.92); }
+.sw[aria-pressed="true"]::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; box-shadow: 0 0 0 2.5px var(--c); }
+.sw[aria-pressed="true"]::before { content: "✓"; position: absolute; inset: 0; display: grid; place-items: center; color: var(--on); font-weight: 800; font-size: 1rem; }
+.sw__name { margin: 10px 0 0; font-size: .86rem; font-weight: 600; }
+.apar .seg { display: flex; width: 100%; }
+.apar .seg button { flex: 1; }
+.apar__prev { display: flex; align-items: center; gap: 10px; margin-top: 18px; padding: 14px; border-radius: 14px; background: var(--card-2); }
+.apar__prev .btn { flex: 1; }
+
+/* ===== Mi página: apariencia de la página pública (vista previa) ===== */
+.sitio-sql { margin: 0 0 6px; padding: 10px 14px; border-radius: 12px; background: var(--accent-tint); font-size: .86rem; }
+.sitio-prev {
+  --p-bg: #000; --p-card: #1c1c1e; --p-fg: #f5f5f7; --p-mut: #a1a1a6;
+  margin: 18px 0 14px; padding: 0 0 22px; border-radius: 18px; overflow: hidden; text-align: center;
+  background: radial-gradient(70% 90% at 50% 0%, color-mix(in srgb, var(--p-acc) 22%, transparent), transparent 70%), var(--p-bg);
+  color: var(--p-fg); box-shadow: inset 0 0 0 1px rgba(127, 127, 127, .18);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Segoe UI", system-ui, sans-serif;
+  transition: background-color .3s, color .3s;
+}
+.sitio-prev[data-modo="claro"] { --p-bg: #fff; --p-card: #f5f5f7; --p-fg: #1d1d1f; --p-mut: #6e6e73; }
+.sitio-prev[data-estilo="clasico"][data-modo="oscuro"] { --p-bg: #09090a; --p-fg: #f6efe0; --p-mut: #a39b8a; }
+.sitio-prev__bar { display: flex; align-items: center; gap: 14px; padding: 10px 14px; margin-bottom: 22px; font-size: .72rem; border-bottom: 1px solid rgba(127, 127, 127, .18); }
+.sitio-prev__bar b { margin-right: auto; font-size: .8rem; }
+.sitio-prev__bar span { color: var(--p-mut); }
+.sitio-prev i { font-style: normal; display: inline-flex; align-items: center; padding: .45em 1.1em; border-radius: 999px; background: var(--p-acc); color: var(--p-on); font-weight: 600; }
+.sitio-prev__eye { margin: 0 0 6px; color: var(--p-txt); font-size: .8rem; font-weight: 600; }
+.sitio-prev__h { margin: 0 12px 6px; font-size: 1.7rem; font-weight: 700; letter-spacing: -.035em; line-height: 1.05; }
+.sitio-prev__p { margin: 0 12px 16px; color: var(--p-mut); font-size: .86rem; }
+.sitio-prev__btns { display: flex; justify-content: center; gap: 8px; font-size: .85rem; }
+.sitio-prev__btns i.g { background: transparent; color: var(--p-txt); box-shadow: inset 0 0 0 1px currentColor; }
+/* Clásico 825: letras anchas en mayúsculas y botones rectos */
+.sitio-prev[data-estilo="clasico"] { font-family: "Archivo", "Arial Black", system-ui, sans-serif; }
+.sitio-prev[data-estilo="clasico"] :is(.sitio-prev__h, .sitio-prev__bar b) { text-transform: uppercase; font-stretch: 125%; font-weight: 900; letter-spacing: -.02em; }
+.sitio-prev[data-estilo="clasico"] .sitio-prev__eye { text-transform: uppercase; letter-spacing: .22em; font-size: .68rem; }
+.sitio-prev[data-estilo="clasico"] i { border-radius: 6px; text-transform: uppercase; letter-spacing: .12em; font-size: .7rem; font-weight: 700; }
+.sitio-prev[data-estilo="clasico"] .sitio-prev__bar span { text-transform: uppercase; letter-spacing: .14em; font-size: .62rem; }

@@ -873,7 +873,7 @@ a.svc__fine { position: relative; z-index: 2; text-decoration: underline; text-u
   .wa-float { display: none; }
 
   .mbar {
-    display: grid; grid-template-columns: 1.5fr 1fr 1fr; gap: 6px;
+    display: grid; grid-template-columns: 1.4fr 1fr 1fr 1fr; gap: 6px;
     position: fixed; z-index: 70; left: 10px; right: 10px; bottom: max(10px, env(safe-area-inset-bottom));
     padding: 6px; border-radius: 20px;
     background: rgba(18, 18, 20, .78); border: 1px solid rgba(255, 255, 255, .1);
@@ -1070,3 +1070,129 @@ a.svc__fine { position: relative; z-index: 2; text-decoration: underline; text-u
 .aviso-bar__dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px var(--accent-glow); }
 .aviso-bar button { flex: none; width: 30px; height: 30px; border: 0; border-radius: 50%; background: rgba(255, 255, 255, .08); color: var(--text); font-size: 1.1rem; line-height: 1; cursor: pointer; }
 @media (prefers-reduced-motion: reduce) { .aviso-bar { transition: none; } }
+
+/* =========================================================
+   APARIENCIA ELEGIBLE (sistema > Mi página)
+   html[data-pal]       → color elegido (variables desde js/paletas.js)
+   html[data-estilo]    → "apple" (San Francisco, sin mayúsculas, píldoras) o "clasico"
+   html[data-modo]      → "oscuro" o "claro"
+   ========================================================= */
+
+/* ----- El color elegido también en los brillos que antes eran dorados fijos ----- */
+html[data-pal] .card .card__glow { background: radial-gradient(320px circle at var(--mx) var(--my), var(--accent-tint), transparent 65%); }
+html[data-pal] .page-hero {
+  background:
+    radial-gradient(55% 75% at 50% -5%, color-mix(in srgb, var(--accent) 26%, transparent), transparent 70%),
+    radial-gradient(35% 55% at 50% 0%, color-mix(in srgb, var(--text) 9%, transparent), transparent 70%),
+    var(--bg);
+}
+html[data-pal] .page-hero::after { background: radial-gradient(50% 100% at 50% 100%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 70%); }
+html[data-pal] .cta { background: radial-gradient(60% 80% at 50% 100%, color-mix(in srgb, var(--accent) 22%, transparent), transparent 70%), var(--bg-alt); }
+html[data-pal] .price--featured { background: radial-gradient(90% 60% at 50% 0%, color-mix(in srgb, var(--accent) 18%, transparent), transparent 70%), var(--card-fill, linear-gradient(180deg, #17171a, #0e0e10)); }
+html[data-pal] .service:hover { border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
+html[data-pal] .service:hover::after { -webkit-text-stroke-color: color-mix(in srgb, var(--accent) 50%, transparent); }
+html[data-pal] .hours tr.is-today th, html[data-pal] .hours tr.is-today td { background: color-mix(in srgb, var(--accent) 9%, transparent); }
+html[data-pal] .field input:focus, html[data-pal] .field select:focus, html[data-pal] .field textarea:focus { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
+html[data-pal] .aviso-bar { border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
+html[data-pal] .qr__code { box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent), 0 16px 40px -16px var(--accent-glow); }
+html[data-pal] .logo__img { filter: drop-shadow(0 0 10px color-mix(in srgb, var(--accent) 25%, transparent)); }
+
+/* ----- Estilo Apple ----- */
+html[data-estilo="apple"] {
+  --bg: #000; --bg-alt: #0c0c0e; --card: #1c1c1e; --card-on-alt: #1c1c1e;
+  --text: #f5f5f7; --muted: #a1a1a6; --hairline: rgba(255, 255, 255, .1);
+  --glass: rgba(0, 0, 0, .66); --glass-strong: rgba(28, 28, 30, .92);
+  --card-fill: var(--card);
+  --display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Segoe UI", system-ui, sans-serif;
+  --wide: 100%;
+  --radius: 18px; --radius-lg: 24px;
+}
+html[data-estilo="apple"] body { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui, sans-serif; }
+/* Sin mayúsculas forzadas ni letras anchas: tipografía limpia */
+html[data-estilo="apple"] * { text-transform: none !important; font-stretch: 100% !important; letter-spacing: -.011em !important; }
+html[data-estilo="apple"] :is(h1, h2, .film__title, .marquee__item, .stat strong, .price__amount, .cta h2) { letter-spacing: -.035em !important; }
+html[data-estilo="apple"] :is(h1, h2) { font-weight: 700; line-height: 1.04; }
+html[data-estilo="apple"] .film__title { font-weight: 700; line-height: 1; }
+html[data-estilo="apple"] :is(.marquee__item, .stat strong, .price__amount) { font-weight: 700; }
+html[data-estilo="apple"] :is(.card h3, .svc h3, .nov__body h3, .extras h3, .booking__step legend, .logo) { font-weight: 650; }
+html[data-estilo="apple"] .page-hero h1::after, html[data-estilo="apple"] .section__head h2::after { content: none; }
+html[data-estilo="apple"] .eyebrow { font-size: .95rem; font-weight: 600; margin-bottom: .6em; }
+html[data-estilo="apple"] .eyebrow::before { display: none; }
+html[data-estilo="apple"] .section__sub, html[data-estilo="apple"] .page-hero__lead { font-weight: 400; }
+html[data-estilo="apple"] .footer__title { font-size: .95rem; font-weight: 600; }
+html[data-estilo="apple"] :is(.stat small, .svc__num, .price__fine, .legal__date, .field > span, .chip--day small) { font-size: .85rem; font-weight: 500; }
+/* Navegación como la de apple.com */
+html[data-estilo="apple"] .nav a:not(.btn) { font-size: .86rem; font-weight: 400; opacity: .8; }
+html[data-estilo="apple"] .header__inner { height: 56px; }
+/* Botones en píldora */
+html[data-estilo="apple"] :is(.btn, .share-btn, .chip, .price__badge, .tabs, .tab, .tabs__thumb) { border-radius: 980px; }
+html[data-estilo="apple"] .btn { font-size: 1rem; font-weight: 500; padding: .65em 1.45em; box-shadow: none; }
+html[data-estilo="apple"] .btn:hover { box-shadow: none; }
+html[data-estilo="apple"] .btn--sm { font-size: .88rem; }
+html[data-estilo="apple"] :is(.share-btn, .tab) { font-size: .88rem; font-weight: 500; }
+html[data-estilo="apple"] :is(.tab.is-active, .tabs__thumb) { box-shadow: 0 2px 10px rgba(0, 0, 0, .18); }
+html[data-estilo="apple"] .mbar__item { font-size: .72rem; font-weight: 500; }
+html[data-estilo="apple"] .mbar__item--main { font-size: .9rem; font-weight: 600; }
+html[data-estilo="apple"] .nov__tag { font-size: .78rem; font-weight: 600; }
+/* Tarjetas lisas, sin degradado, esquinas más redondas */
+html[data-estilo="apple"] :is(.card, .nov) { background: var(--card); border-color: transparent; }
+html[data-estilo="apple"] .section--alt .card { background: var(--card-on-alt); box-shadow: none; }
+html[data-estilo="apple"] .price--featured { border-color: var(--accent); }
+html[data-estilo="apple"] .service::after { -webkit-text-stroke: 1px color-mix(in srgb, var(--text) 14%, transparent); }
+html[data-estilo="apple"] .marquee__item:nth-child(4n+3) { -webkit-text-stroke-color: color-mix(in srgb, var(--text) 50%, transparent); }
+html[data-estilo="apple"] .page-hero::before { opacity: .35; }
+html[data-estilo="apple"] .footer { background: var(--bg-alt); }
+
+/* ----- Modo claro ----- */
+html[data-modo="claro"] {
+  color-scheme: light;
+  --bg: #fff; --bg-alt: #f5f5f7; --card: #f5f5f7; --card-on-alt: #fff;
+  --text: #1d1d1f; --muted: #6e6e73; --hairline: rgba(0, 0, 0, .1);
+  --glass: rgba(255, 255, 255, .74); --glass-strong: rgba(255, 255, 255, .94);
+  --shadow-sm: 0 4px 24px rgba(0, 0, 0, .06); --shadow-lg: 0 20px 50px rgba(0, 0, 0, .12);
+  --card-fill: var(--card);
+  --bad: #d70015; --ok: #248a3d;
+}
+html[data-modo="claro"] :is(.card, .nov) { background: var(--card); }
+html[data-modo="claro"] .section--alt .card { background: var(--card-on-alt); box-shadow: var(--shadow-sm); }
+html[data-modo="claro"] .nov__media { background: var(--bg-alt); }
+html[data-modo="claro"] :is(.marquee, .stats) { background: var(--bg); }
+html[data-modo="claro"] .footer { background: var(--bg-alt); }
+html[data-modo="claro"] .header::after { background: linear-gradient(180deg, rgba(255, 255, 255, .6), transparent); }
+html[data-modo="claro"] .page-hero h1 { text-shadow: none; }
+html[data-modo="claro"] .page-hero::before { display: none; }
+html[data-modo="claro"] .marquee__item:nth-child(4n+3) { -webkit-text-stroke-color: rgba(0, 0, 0, .35); }
+html[data-modo="claro"] .service::after { -webkit-text-stroke-color: rgba(0, 0, 0, .12); }
+html[data-modo="claro"] :is(.btn--ghost, .share-btn--ghost) { border-color: rgba(0, 0, 0, .2); }
+html[data-modo="claro"] :is(.btn--ghost, .share-btn--ghost):hover { background: rgba(0, 0, 0, .05); border-color: rgba(0, 0, 0, .35); }
+html[data-modo="claro"] :is(.chip, .legal__toc a) { background: rgba(0, 0, 0, .04); }
+html[data-modo="claro"] .chip[aria-pressed="true"] { background: var(--accent); }
+html[data-modo="claro"] .tabs { background: rgba(0, 0, 0, .05); }
+html[data-modo="claro"] .field :is(input, select, textarea) { background: var(--bg-alt); }
+html[data-modo="claro"] .section--alt .field :is(input, select, textarea) { background: #fff; }
+html[data-modo="claro"] .legal :is(p, li) { color: #3a3a3c; }
+html[data-modo="claro"] .stars label { color: rgba(0, 0, 0, .15); }
+html[data-modo="claro"] .stars input:checked ~ label, html[data-modo="claro"] .stars label:hover, html[data-modo="claro"] .stars label:hover ~ label { color: var(--accent); }
+html[data-modo="claro"] .booking__msg[data-kind="error"] { color: var(--bad); }
+html[data-modo="claro"] .aviso-bar button { background: rgba(0, 0, 0, .06); }
+/* Lo que va sobre foto o video sigue con letras blancas */
+html[data-modo="claro"] .svc { color: #fff; --text: #fff; --muted: rgba(255, 255, 255, .78); }
+html[data-modo="claro"] .film { --text: #fff; }
+@media (min-width: 835px) {
+  html[data-modo="claro"] .header--dark { --text: #fff; --accent-soft: var(--accent); }
+}
+@media (max-width: 700px) {
+  html[data-modo="claro"] .mbar { background: rgba(255, 255, 255, .82); border-color: rgba(0, 0, 0, .08); box-shadow: 0 14px 34px rgba(0, 0, 0, .14), inset 0 1px 0 rgba(255, 255, 255, .6); }
+  html[data-modo="claro"] .mbar__item:active { background: rgba(0, 0, 0, .06); }
+}
+/* Teléfono (sin vidrio esmerilado) y "reducir transparencia": fondos claros sólidos */
+@media (hover: none), (pointer: coarse), (max-width: 700px), (prefers-reduced-transparency: reduce) {
+  html[data-modo="claro"] .header:not(.header--dark) { background: rgba(255, 255, 255, .96); }
+  html[data-modo="claro"] .mbar { background: rgba(255, 255, 255, .97) !important; }
+}
+/* El logo (sombrero dorado) necesita fondo oscuro sobre blanco */
+html[data-modo="claro"] .logo__img { background: #111113; border-radius: 50%; padding: 3px; filter: none; }
+html[data-modo="claro"] .header--dark .logo__img { background: transparent; padding: 0; }
+/* Sobre foto, los enlaces usan el color brillante (se lee mejor que el oscuro) */
+html[data-modo="claro"] .svc { --accent-soft: var(--accent); }
+html[data-pal="grafito"][data-modo="claro"] .svc { --accent-soft: #fff; }

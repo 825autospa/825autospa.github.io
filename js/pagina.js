@@ -55,7 +55,13 @@
     requestAnimationFrame(() => bar.classList.add('is-in'));
   };
 
-  get('ajustes?id=eq.1&select=*').then(([a]) => { if (a) { horario(a); aviso(a); } }).catch(() => {});
+  // ----- Apariencia (estilo, color y modo que eligió Freddy) -----
+  const apariencia = a => {
+    if (!window.Sitio825 || !('sitio_estilo' in a)) return;
+    window.Sitio825.guardar({ estilo: a.sitio_estilo, color: a.sitio_color, modo: a.sitio_modo });
+  };
+
+  get('ajustes?id=eq.1&select=*').then(([a]) => { if (a) { apariencia(a); horario(a); aviso(a); } }).catch(() => {});
 
   // ----- Publicaciones (solo portada) -----
   const sec = document.getElementById('novedades'), grid = document.getElementById('novGrid');

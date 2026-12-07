@@ -178,6 +178,7 @@
       S.me = me; S.isAdmin = me.rol === 'admin';
       const meta = session.user.user_metadata || {};
       S.guias = new Set(Array.isArray(meta.guias) ? meta.guias : []); S.guiasOff = !!meta.guias_off;
+      if (meta.apariencia && typeof meta.apariencia === 'object') window.Apariencia.guardar(meta.apariencia);
       document.body.classList.toggle('is-admin', S.isAdmin);
       $('.me-name').textContent = me.nombre;
       $('.topbar__avatar').textContent = me.nombre.trim()[0].toUpperCase();
@@ -413,10 +414,42 @@
   $$('[data-go-view]').forEach(b => b.addEventListener('click', () => go(b.dataset.goView)));
   // En computadora el riel solo muestra íconos: el nombre sale al pasar el mouse
   $$('.tabs [data-view]').forEach(b => { b.title = $('.tab__l', b)?.textContent.trim() || ''; });
-  // Modo claro / oscuro (se recuerda en este aparato)
-  const setTheme = t => { document.documentElement.dataset.theme = t; try { localStorage.setItem('tema825', t); } catch (e) {}
-    $$('[data-action="tema"]').forEach(b => b.setAttribute('aria-label', t === 'dark' ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro')); };
-  $$('[data-action="tema"]').forEach(b => b.addEventListener('click', () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark')));
+  // Apariencia: color, modo, tamaño de letra y fondo (se guarda en el aparato y en la cuenta)
+  let aparT;
+  const guardarApariencia = p => {
+    window.Apariencia.guardar(p);
+    clearTimeout(aparT);
+    aparT = setTimeout(() => { if (S.me) { try { db.auth.updateUser({ data: { apariencia: window.Apariencia.get() } }).catch(() => {}); } catch (e) { /* sin conexión */ } } }, 800);
+  };
+  $$('[data-action="apariencia"]').forEach(b => b.addEventListener('click', () => {
+    const PAL = window.Paleta825.P;
+    const segs = (k, ops) => `<div class="seg" role="group" data-k="${k}">${Object.entries(ops).map(([v, t]) => `<button type="button" data-v="${v}">${t}</button>`).join('')}</div>`;
+    const { el } = sheet('Apariencia', `<div class="apar">
+      <p class="apar__t">Color</p>
+      <div class="swatches">${Object.entries(PAL).map(([k, p]) => `<button type="button" class="sw" data-c="${k}" aria-label="${p.n}" title="${p.n}"></button>`).join('')}</div>
+      <p class="sw__name"></p>
+      <p class="apar__t">Modo</p>${segs('modo', { claro: 'Claro', oscuro: 'Oscuro', auto: 'Automático' })}
+      <p class="apar__t">Tamaño del texto</p>${segs('texto', { chico: 'Chico', normal: 'Normal', grande: 'Grande' })}
+      <p class="apar__t">Fondo</p>${segs('fondo', { liso: 'Liso', color: 'Con color', vidrio: 'Vidrio' })}
+      <div class="apar__prev"><button type="button" class="btn btn--sm">Así se ven</button><button type="button" class="btn btn--sm btn--glass">los botones</button></div>
+      <button type="button" class="btn btn--glass btn--block" data-reset style="margin-top:12px">Volver a como venía</button>
+      <p class="muted" style="font-size:.78rem;margin:10px 0 0">Se guarda en tu cuenta: cada quien tiene la suya.</p></div>`);
+    const pintar = () => {
+      const p = window.Apariencia.get(), dark = document.documentElement.dataset.theme === 'dark';
+      $$('.sw', el).forEach(b => { const c = PAL[b.dataset.c]; b.style.setProperty('--c', dark ? c.d : c.c); b.style.setProperty('--on', dark ? (c.od || c.on) : c.on); b.setAttribute('aria-pressed', String(b.dataset.c === p.color)); });
+      $('.sw__name', el).textContent = PAL[p.color].n;
+      $$('[data-k]', el).forEach(g => $$('button', g).forEach(b => b.setAttribute('aria-pressed', String(p[g.dataset.k] === b.dataset.v))));
+    };
+    el.addEventListener('click', e => {
+      const sw = e.target.closest('.sw'), sb = e.target.closest('[data-k] button');
+      if (sw) guardarApariencia({ ...window.Apariencia.get(), color: sw.dataset.c });
+      else if (sb) guardarApariencia({ ...window.Apariencia.get(), [sb.closest('[data-k]').dataset.k]: sb.dataset.v });
+      else if (e.target.closest('[data-reset]')) guardarApariencia({ ...window.Apariencia.DEF });
+      else return;
+      pintar();
+    });
+    pintar();
+  }));
   // Celular: "Más" abre todas las secciones agrupadas
   $$('[data-action="mas"]').forEach(b => b.addEventListener('click', () => {
     const grupos = $$('.tabs .tabs__group').filter(g => getComputedStyle(g).display !== 'none' || !g.hasAttribute('data-admin') || S.isAdmin);
@@ -426,7 +459,6 @@
     }).join('')}</div>`);
     el.addEventListener('click', e => { const x = e.target.closest('[data-v]'); if (x) { close(); go(x.dataset.v); } });
   }));
-  setTheme(document.documentElement.dataset.theme || 'light');
   addEventListener('hashchange', () => { if (S.me && location.hash.slice(1) !== S.view) go(location.hash.slice(1)); });
 
   // =========================================================
@@ -1374,6 +1406,8 @@
     ]);
     if (aj.error) throw aj.error;
     const a = aj.data, sinTabla = !!pub.error, pubs = pub.data || [];
+    const conSitio = 'sitio_estilo' in a;
+    const sit = { estilo: a.sitio_estilo || 'apple', color: a.sitio_color || 'dorado', modo: a.sitio_modo || 'oscuro' };
     const hoy = ymd();
     const estado = p => !p.activo ? ['Oculta', 'cancelada'] : p.vence && p.vence < hoy ? ['Vencida', 'no_vino'] : ['Publicada', 'atendida'];
     main.innerHTML = `
@@ -1408,7 +1442,50 @@
         <div class="grid2"><label class="field"><span>Cierra (domingo)</span><input type="time" name="cierre_domingo" value="${(a.cierre_domingo || '15:00').slice(0, 5)}" required></label><span></span></div>
         <label class="field"><span>Días que abre</span></label>
         <div class="chips" id="hdias">${[1, 2, 3, 4, 5, 6, 0].map(d => `<button type="button" class="chip" data-d="${d}" aria-pressed="${a.dias_abierto.includes(d)}">${DIAS_C[d]}</button>`).join('')}</div>
-        <button class="btn btn--block">Guardar horario</button></form>`;
+        <button class="btn btn--block">Guardar horario</button></form>
+
+      <form class="card apar" id="sitioF"><h2>Apariencia de la página</h2>
+        <p class="muted" style="margin-top:0">El estilo y el color de la página que ven tus clientes. Abajo ves cómo queda antes de guardar.</p>
+        ${conSitio ? '' : `<p class="sitio-sql">Para poder guardarlo, corre una sola vez <b>supabase/apariencia.sql</b> en Supabase (SQL Editor &gt; Run).</p>`}
+        <p class="apar__t">Estilo</p><div class="seg" role="group" data-k="estilo"><button type="button" data-v="apple">Apple</button><button type="button" data-v="clasico">Clásico 825</button></div>
+        <p class="apar__t">Modo</p><div class="seg" role="group" data-k="modo"><button type="button" data-v="oscuro">Oscuro</button><button type="button" data-v="claro">Claro</button></div>
+        <p class="apar__t">Color</p>
+        <div class="swatches">${Object.entries(window.Paleta825.P).map(([k, c]) => `<button type="button" class="sw" data-c="${k}" style="--c:${c.c};--on:${c.on}" aria-label="${c.n}" title="${c.n}"></button>`).join('')}</div>
+        <p class="sw__name"></p>
+        <div class="sitio-prev" aria-hidden="true">
+          <div class="sitio-prev__bar"><b>825 AutoSpa</b><span>Servicios</span><span>Precios</span><i>Agendar</i></div>
+          <p class="sitio-prev__eye">Detallado de precisión</p>
+          <p class="sitio-prev__h">Tu auto, como nuevo.</p>
+          <p class="sitio-prev__p">Lavado, encerado y detallado profesional.</p>
+          <div class="sitio-prev__btns"><i>Agendar cita</i><i class="g">Ver precios</i></div>
+        </div>
+        <button class="btn btn--block" ${conSitio ? '' : 'disabled'}>Guardar y publicar</button></form>`;
+
+    // Apariencia de la página: vista previa al momento y guardar
+    const sf = $('#sitioF');
+    const pintarSitio = () => {
+      const PAL = window.Paleta825.P, c = PAL[sit.color] || PAL.dorado, dark = sit.modo === 'oscuro';
+      $$('.sw', sf).forEach(b => b.setAttribute('aria-pressed', String(b.dataset.c === sit.color)));
+      $('.sw__name', sf).textContent = c.n;
+      $$('[data-k]', sf).forEach(g => $$('button', g).forEach(b => b.setAttribute('aria-pressed', String(sit[g.dataset.k] === b.dataset.v))));
+      const pv = $('.sitio-prev', sf);
+      pv.dataset.estilo = sit.estilo; pv.dataset.modo = sit.modo;
+      pv.style.setProperty('--p-acc', dark ? c.d : c.c);
+      pv.style.setProperty('--p-on', dark ? (c.od || c.on) : c.on);
+      pv.style.setProperty('--p-txt', dark ? (sit.color === 'dorado' && sit.estilo === 'clasico' ? '#ffd56e' : c.d) : c.t);
+    };
+    sf.addEventListener('click', e => {
+      const sw = e.target.closest('.sw'), sb = e.target.closest('[data-k] button');
+      if (sw) sit.color = sw.dataset.c; else if (sb) sit[sb.closest('[data-k]').dataset.k] = sb.dataset.v; else return;
+      pintarSitio();
+    });
+    sf.addEventListener('submit', async e => {
+      e.preventDefault();
+      const { error } = await db.from('ajustes').update({ sitio_estilo: sit.estilo, sitio_color: sit.color, sitio_modo: sit.modo, actualizado: new Date().toISOString() }).eq('id', 1);
+      if (error) return fail(/sitio_|schema cache|does not exist/i.test(error.message || '') ? new Error('Falta correr supabase/apariencia.sql') : error);
+      toast('Listo · la página ya tiene el nuevo estilo');
+    });
+    pintarSitio();
 
     $('#hdias').addEventListener('click', e => { const b = e.target.closest('.chip'); if (b) b.setAttribute('aria-pressed', String(b.getAttribute('aria-pressed') !== 'true')); });
     $('#horF').addEventListener('submit', async e => {
