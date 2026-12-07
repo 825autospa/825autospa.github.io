@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#0b0b0d">
+  <title>Checador | 825AutoSpa</title>
+  <link rel="icon" type="image/png" href="../img/marca/favicon-64.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    :root { color-scheme: dark; --bg: #0b0b0d; --card: #151517; --card-2: #1d1d20; --text: #f4f4f5; --muted: #8d8d95; --accent: #f59a0b; --ok: #34d36e; --bad: #ff6b6b; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; }
+    body { background: radial-gradient(900px 500px at 50% -10%, rgba(245, 154, 11, .14), transparent 70%), var(--bg); color: var(--text);
+      font-family: "Plus Jakarta Sans", system-ui, sans-serif; display: grid; place-items: center; padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
+      -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+    .box { width: min(420px, 100%); text-align: center; }
+    .logo { width: 64px; height: 64px; border-radius: 18px; background: #111113; padding: 8px; }
+    .clock { margin: 10px 0 0; font-size: clamp(3rem, 14vw, 4.6rem); font-weight: 800; letter-spacing: -.05em; font-variant-numeric: tabular-nums; line-height: 1; }
+    .date { margin: 6px 0 22px; color: var(--muted); font-weight: 600; }
+    .hint { margin: 0 0 14px; font-weight: 600; }
+    .dots { display: flex; justify-content: center; gap: 16px; margin-bottom: 22px; }
+    .dots i { width: 16px; height: 16px; border-radius: 50%; border: 2px solid #3a3a40; transition: background .15s, border-color .15s, transform .15s; }
+    .dots i.on { background: var(--accent); border-color: var(--accent); transform: scale(1.08); }
+    .dots.shake { animation: shake .4s; }
+    @keyframes shake { 20%, 60% { transform: translateX(-10px); } 40%, 80% { transform: translateX(10px); } }
+    .pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+    .pad button { height: clamp(64px, 11vh, 84px); border: 0; border-radius: 22px; background: var(--card); color: var(--text); font: inherit; font-size: 1.7rem; font-weight: 700; cursor: pointer; box-shadow: 0 1px 0 rgba(255,255,255,.04) inset; transition: transform .08s, background .15s; }
+    .pad button:active { transform: scale(.94); background: var(--card-2); }
+    .pad .k-del { font-size: 1.2rem; color: var(--muted); }
+    .pad .k-ok { background: var(--accent); color: #111; font-size: 1.1rem; }
+    .msg { min-height: 1.5em; margin: 16px 0 0; font-weight: 600; color: var(--bad); }
+    .res { position: fixed; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; background: var(--bg); animation: fade .2s ease-out; }
+    .res[hidden] { display: none; }
+    .res__ic { font-size: 4.5rem; line-height: 1; }
+    .res h1 { margin: 16px 0 6px; font-size: clamp(1.8rem, 7vw, 2.6rem); letter-spacing: -.03em; }
+    .res p { margin: 0; color: var(--muted); font-size: 1.15rem; font-weight: 600; }
+    .res--in { background: radial-gradient(700px 400px at 50% 30%, rgba(52, 211, 110, .18), transparent 70%), var(--bg); }
+    .res--out { background: radial-gradient(700px 400px at 50% 30%, rgba(245, 154, 11, .18), transparent 70%), var(--bg); }
+    .off { padding: 28px; border-radius: 24px; background: var(--card); text-align: left; line-height: 1.55; }
+    .off h1 { margin: 0 0 10px; font-size: 1.3rem; }
+    .off a { color: var(--accent); }
+    @keyframes fade { from { opacity: 0; } }
+    @media (prefers-reduced-motion: reduce) { .dots.shake, .res { animation: none; } }
+  </style>
+</head>
+<body>
+  <main class="box" id="kiosk" hidden>
+    <img class="logo" src="../img/marca/logo-825-120.png" alt="825 AutoSpa">
+    <p class="clock" id="clock">--:--</p>
+    <p class="date" id="date"></p>
+    <p class="hint">Escribe tu PIN para checar</p>
+    <div class="dots" id="dots" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+    <div class="pad" id="pad" aria-label="Teclado">
+      <button type="button">1</button><button type="button">2</button><button type="button">3</button>
+      <button type="button">4</button><button type="button">5</button><button type="button">6</button>
+      <button type="button">7</button><button type="button">8</button><button type="button">9</button>
+      <button type="button" class="k-del" data-k="del" aria-label="Borrar">⌫</button><button type="button">0</button><button type="button" class="k-ok" data-k="ok">Checar</button>
+    </div>
+    <p class="msg" id="msg" role="alert"></p>
+  </main>
+
+  <section class="box" id="off" hidden>
+    <div class="off">
+      <h1>Este aparato no está activado como checador</h1>
+      <p>Freddy: entra al <a href="./">sistema</a> en este mismo aparato, ve a <b>Asistencia</b> y toca <b>“Usar este aparato como checador”</b>.</p>
+    </div>
+  </section>
+
+  <div class="res" id="res" hidden><div><div class="res__ic" id="resIc"></div><h1 id="resT"></h1><p id="resD"></p></div></div>
+
+  <script src="../js/config.js?v=38"></script>
+  <script src="checador.js?v=38"></script>
+</body>
+</html>

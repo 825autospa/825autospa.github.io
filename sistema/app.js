@@ -250,6 +250,12 @@
     horarios: [
       { el: '.main .view-head', t: 'Horarios', d: 'Los turnos de cada día. Toca un día para cambiarlo.' },
     ],
+    asistencia: [
+      { el: '#miChecador', t: 'Checar entrada y salida', d: 'Al llegar toca “Marcar entrada” y al irte “Marcar salida”. Solo funciona si estás en el autolavado.' },
+      { el: '#asisHoy', t: 'Quién llegó', d: 'Entrada, salida, horas trabajadas y si llegó a tiempo según su horario.' },
+      { el: '.main .seg', t: 'Resumen', d: 'Días, horas, retardos y faltas de cada empleado por semana o mes. Sirve para pagar la nómina.' },
+      { el: '#cfgChec', t: 'Cómo checan', d: 'Guarda la ubicación del autolavado, pon un PIN de 4 números a cada empleado y activa la tablet del local como checador.' },
+    ],
     regresar: [
       { el: '.main .tiles', t: 'Que regresen', d: 'El sistema busca solo a los clientes que no han vuelto, usando el teléfono que anotas al registrar cada lavado, las citas y el QR.' },
       { el: '#msgCard', t: 'El mensaje', d: 'Elige “Te extrañamos”, “Promoción” o “Saludo” y cámbialo a tu gusto. El nombre, el auto y los días se llenan solos.' },
@@ -521,6 +527,7 @@
 
     main.innerHTML = `
       <div class="view-head"><div><h1>${saludo()}, ${esc(S.me.nombre.split(' ')[0])}</h1><p class="muted">Así va el día en el autolavado · ${fmtDay(hoy)}</p></div></div>
+      ${S.isAdmin ? '' : '<div id="miChecador"></div>'}
       <div class="dash">
         <section class="card dash__bal">
           <div class="card__top"><small class="muted">${yo ? 'Lo que has cobrado hoy' : 'Ingresos de hoy'}</small><span class="chip-sm">MXN</span></div>
@@ -577,6 +584,7 @@
       </div>`;
 
     $$('[data-go]', main).forEach(b => b.addEventListener('click', () => go(b.dataset.go)));
+    miChecador($('#miChecador'));
     const lc = $('#hoyCitas'); if (lc) wireCitas(lc, citas, () => go('hoy'));
     // Buscar y filtrar la actividad
     let fTipo = '';
@@ -1586,6 +1594,228 @@
         const { error } = await db.from('regresos').insert({ cliente_telefono: c.tel, cliente_nombre: (c.nombre || '').slice(0, 80) || null, tipo: 'no_molestar' });
         if (error) return fail(error); toast('Ya no saldrá en esta lista'); li.remove();
       });
+    });
+  };
+
+  // =========================================================
+  // ASISTENCIA (checador de entrada y salida)
+  // =========================================================
+  const horaLocal = iso => new Date(iso).toLocaleTimeString('en-GB', { timeZone: C.ZONA, hour: '2-digit', minute: '2-digit' });
+  const fmtHoraIso = iso => fmtTime(horaLocal(iso));
+  const minDe = hhmm => { const [h, m] = hhmm.split(':').map(Number); return h * 60 + m; };
+  const fmtDur = min => { min = Math.max(0, Math.round(min)); const h = Math.floor(min / 60), m = min % 60; return h ? `${h} h ${String(m).padStart(2, '0')} min` : `${m} min`; };
+  const faltaSqlAsis = e => /asistencias|checar|empleados_pin|checador|function|schema cache|does not exist/i.test(e?.message || '');
+  const ubicacion = () => new Promise(res => {
+    if (!navigator.geolocation) return res(null);
+    navigator.geolocation.getCurrentPosition(p => res(p.coords), () => res(null), { enableHighAccuracy: true, timeout: 12000, maximumAge: 30000 });
+  });
+  // Junta los registros de un empleado en un día: primera entrada, última salida y minutos trabajados
+  const resumenDia = (regs, fecha) => {
+    const r = regs.slice().sort((a, b) => a.fecha.localeCompare(b.fecha));
+    let min = 0, abierta = null;
+    r.forEach(x => {
+      if (x.tipo === 'entrada') { if (!abierta) abierta = x; }
+      else if (abierta) { min += (new Date(x.fecha) - new Date(abierta.fecha)) / 60000; abierta = null; }
+    });
+    const enTurno = !!abierta && fecha === ymd();
+    if (enTurno) min += (Date.now() - new Date(abierta.fecha)) / 60000;
+    const entrada = r.find(x => x.tipo === 'entrada'), salidas = r.filter(x => x.tipo === 'salida');
+    return { entrada, salida: !abierta && salidas.length ? salidas[salidas.length - 1] : null, min, enTurno, sinSalida: !!abierta && !enTurno };
+  };
+  // Compara con el horario del empleado: a tiempo, retardo, falta o descanso
+  const estadoDia = (h, res, fecha, tol) => {
+    const hoy = ymd(), ahoraMin = minDe(horaLocal(new Date().toISOString()));
+    if (!h) return res.entrada ? ['Trabajó (descanso)', 'web', 0] : ['Descansa', 'cancelada', 0];
+    if (!res.entrada) {
+      if (fecha < hoy || (fecha === hoy && ahoraMin > minDe(h.hora_fin.slice(0, 5)))) return ['Falta', 'no_vino', 0];
+      if (fecha === hoy && ahoraMin > minDe(h.hora_inicio.slice(0, 5)) + tol) return ['No ha llegado', 'pendiente', 0];
+      return ['Aún no entra', 'cancelada', 0];
+    }
+    const tarde = minDe(horaLocal(res.entrada.fecha)) - minDe(h.hora_inicio.slice(0, 5));
+    return tarde > tol ? [`Retardo ${tarde} min`, 'pendiente', tarde] : ['A tiempo', 'atendida', 0];
+  };
+
+  // Tarjeta "Mi asistencia" (sale en Resumen y en Asistencia)
+  async function miChecador(box) {
+    if (!box || !S.me) return;
+    const desde = new Date(); desde.setHours(0, 0, 0, 0); desde.setDate(desde.getDate() - 1);
+    const { data, error } = await db.from('asistencias').select('*').eq('empleado_id', S.me.id).gte('fecha', desde.toISOString()).order('fecha');
+    if (error) { box.innerHTML = ''; return; }
+    const hoyRegs = data.filter(x => ymd(new Date(x.fecha)) === ymd());
+    const res = resumenDia(hoyRegs, ymd());
+    const toca = res.enTurno ? 'salida' : 'entrada';
+    box.innerHTML = `<section class="card checa">
+      <div class="checa__info"><small class="muted">Tu asistencia de hoy</small>
+        <strong>${res.enTurno ? `Entraste a las ${fmtHoraIso(res.entrada.fecha)}` : res.entrada ? `Saliste a las ${fmtHoraIso(res.salida.fecha)}` : 'Aún no checas tu entrada'}</strong>
+        <span class="muted">${res.min ? 'Llevas ' + fmtDur(res.min) + ' trabajadas' : 'Marca al llegar y al irte'}</span></div>
+      <button type="button" class="btn checa__btn ${toca === 'entrada' ? 'checa__btn--in' : ''}" data-checar>${toca === 'entrada' ? 'Marcar entrada' : 'Marcar salida'}</button></section>`;
+    $('[data-checar]', box).addEventListener('click', async e => {
+      const b = e.currentTarget; b.disabled = true; b.textContent = 'Revisando ubicación…';
+      const pos = await ubicacion();
+      const { data: r, error: err } = await db.rpc('checar', { p_lat: pos ? pos.latitude : null, p_lng: pos ? pos.longitude : null });
+      if (err) { b.disabled = false; b.textContent = toca === 'entrada' ? 'Marcar entrada' : 'Marcar salida'; return toast(faltaSqlAsis(err) && !/autolavado|ubicaci|checaste/.test(err.message) ? 'Falta correr supabase/asistencia.sql' : err.message, 'error'); }
+      toast(`${r.tipo === 'entrada' ? '✅ Entrada' : '👋 Salida'} registrada a las ${fmtHoraIso(r.fecha)}`);
+      if (['asistencia', 'hoy'].includes(S.view)) go(S.view, S.arg); else miChecador(box);
+    });
+  }
+
+  VIEWS.asistencia = async (q = {}) => {
+    await loadCatalogs();
+    const hoy = ymd(), fecha = q.fecha || hoy, periodo = q.periodo || 'semana';
+    const emps = S.empleados.filter(e => e.activo);
+    if (!S.isAdmin) {
+      // Empleado: su checador y su historial de 14 días
+      const desde = new Date(addDays(hoy, -14) + 'T00:00:00');
+      const [{ data: regs, error }, { data: hs }] = await Promise.all([
+        db.from('asistencias').select('*').eq('empleado_id', S.me.id).gte('fecha', desde.toISOString()).order('fecha'),
+        db.from('horarios').select('*').eq('empleado_id', S.me.id),
+      ]);
+      if (error) throw error;
+      const dias = Array.from({ length: 14 }, (_, i) => addDays(hoy, -i));
+      main.innerHTML = `<div class="view-head"><h1>Asistencia</h1></div><div id="miChecador"></div>
+        <section class="card"><h2>Tus últimos 14 días</h2><ul class="list">${dias.map(d => {
+          const res = resumenDia(regs.filter(x => ymd(new Date(x.fecha)) === d), d);
+          const h = (hs || []).find(x => x.dia_semana === new Date(d + 'T12:00:00').getDay());
+          const [t, c] = estadoDia(h, res, d, 10);
+          return `<li class="item"><span class="item__time">${fmtDay(d)}</span><div class="item__main"><strong>${res.entrada ? fmtHoraIso(res.entrada.fecha) + ' – ' + (res.salida ? fmtHoraIso(res.salida.fecha) : res.enTurno ? 'trabajando' : 'sin salida') : '—'}</strong><small>${res.min ? fmtDur(res.min) : ''}</small></div><span class="badge badge--${c}">${t}</span></li>`;
+        }).join('')}</ul></section>`;
+      return miChecador($('#miChecador'));
+    }
+
+    // Administrador
+    const per = {
+      semana: [addDays(hoy, -((new Date(hoy + 'T12:00:00').getDay() + 6) % 7)), hoy, 'Esta semana'],
+      pasada: [addDays(hoy, -((new Date(hoy + 'T12:00:00').getDay() + 6) % 7) - 7), addDays(hoy, -((new Date(hoy + 'T12:00:00').getDay() + 6) % 7) - 1), 'Semana pasada'],
+      mes: [hoy.slice(0, 8) + '01', hoy, 'Este mes'],
+    };
+    const [pIni, pFin] = per[periodo];
+    const ini = [pIni, fecha].sort()[0], fin = [pFin, fecha].sort().reverse()[0];
+    const [ra, rh, rj, rp] = await Promise.all([
+      db.from('asistencias').select('*').gte('fecha', new Date(addDays(ini, -1) + 'T00:00:00').toISOString()).lte('fecha', new Date(addDays(fin, 1) + 'T23:59:59').toISOString()).order('fecha').limit(5000),
+      db.from('horarios').select('*'),
+      db.from('ajustes').select('*').eq('id', 1).single(),
+      db.rpc('empleados_con_pin'),
+    ]);
+    const sinSql = !!ra.error || !!rp.error || !('checador_radio' in (rj.data || {}));
+    const regs = ra.data || [], hs = rh.data || [], a = rj.data || {}, conPin = new Set(rp.data || []);
+    const tol = a.tolerancia_min ?? 10;
+    const deDia = (eid, d) => regs.filter(x => x.empleado_id === eid && ymd(new Date(x.fecha)) === d);
+    const horario = (eid, d) => hs.find(x => x.empleado_id === eid && x.dia_semana === new Date(d + 'T12:00:00').getDay());
+
+    const filas = emps.map(e => {
+      const res = resumenDia(deDia(e.id, fecha), fecha), h = horario(e.id, fecha);
+      const [t, c] = estadoDia(h, res, fecha, tol);
+      return `<tr><td><strong>${esc(e.nombre)}</strong>${h ? `<small class="muted" style="display:block">${fmtTime(h.hora_inicio.slice(0, 5))} – ${fmtTime(h.hora_fin.slice(0, 5))}</small>` : ''}</td>
+        <td>${res.entrada ? fmtHoraIso(res.entrada.fecha) : '—'}</td><td>${res.salida ? fmtHoraIso(res.salida.fecha) : res.enTurno ? '<span class="muted">trabajando</span>' : res.sinSalida ? '<span class="muted">sin salida</span>' : '—'}</td>
+        <td class="num">${res.min ? fmtDur(res.min) : '—'}</td><td><span class="badge badge--${c}">${t}</span></td></tr>`;
+    }).join('');
+    // Resumen del periodo por empleado
+    const diasPer = []; for (let d = pIni; d <= pFin; d = addDays(d, 1)) diasPer.push(d);
+    const resumen = emps.map(e => {
+      let min = 0, dias = 0, retardos = 0, faltas = 0, minTarde = 0;
+      diasPer.forEach(d => {
+        const res = resumenDia(deDia(e.id, d), d), [t, , tarde] = estadoDia(horario(e.id, d), res, d, tol);
+        min += res.min; if (res.entrada) dias++; if (tarde) { retardos++; minTarde += tarde; } if (t === 'Falta') faltas++;
+      });
+      return { e, min, dias, retardos, faltas, minTarde };
+    });
+    const listaRegs = regs.filter(x => ymd(new Date(x.fecha)) === fecha).slice().reverse();
+
+    main.innerHTML = `
+      <div class="view-head"><div><h1>Asistencia</h1><p class="muted">Entradas, salidas, retardos y horas de tu equipo.</p></div><button class="btn btn--sm" type="button" id="manual" ${sinSql ? 'disabled' : ''}>+ Registro a mano</button></div>
+      ${sinSql ? `<section class="card card--alerta"><h2>Falta un paso para activar el checador</h2><p class="muted" style="margin-top:0">Corre una vez <b>supabase/asistencia.sql</b> en Supabase (SQL Editor &gt; Run).</p></section>` : ''}
+      <div id="miChecador"></div>
+      <div class="datebar">
+        <button class="icon-btn" type="button" data-shift="-1" aria-label="Día anterior"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
+        <input type="date" value="${fecha}" max="${hoy}" aria-label="Fecha">
+        <button class="icon-btn" type="button" data-shift="1" aria-label="Día siguiente" ${fecha >= hoy ? 'disabled' : ''}><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
+        <button class="btn btn--sm btn--glass" type="button" data-shift="0">Hoy</button>
+      </div>
+      <section class="card" id="asisHoy"><h2>${fecha === hoy ? 'Hoy' : fmtDay(fecha)} · ${tol} min de tolerancia</h2>
+        ${emps.length ? `<div class="table-wrap"><table><thead><tr><th>Empleado</th><th>Entrada</th><th>Salida</th><th class="num">Horas</th><th>Estado</th></tr></thead><tbody>${filas}</tbody></table></div>` : '<p class="empty">Aún no hay empleados. Agrégalos en Empleados.</p>'}
+        ${listaRegs.length ? `<details class="regs"><summary>Ver ${listaRegs.length} registros del día</summary><ul class="list">${listaRegs.map(x => `<li class="item" data-id="${x.id}">
+          <span class="item__time">${fmtHoraIso(x.fecha)}</span><div class="item__main"><strong>${esc(empName(x.empleado_id))} · ${x.tipo === 'entrada' ? 'Entrada' : 'Salida'}</strong>
+          <small>${{ celular: '📱 Celular', tablet: '🔢 Tablet con PIN', manual: '✍️ A mano' }[x.metodo] || ''}${x.distancia_m != null ? ` · a ${x.distancia_m} m` : ''}${x.notas ? ' · ' + esc(x.notas) : ''}</small></div>
+          <button type="button" class="btn btn--sm btn--danger" data-borrar>Borrar</button></li>`).join('')}</ul></details>` : ''}
+      </section>
+
+      <section class="card"><div class="card__top" style="margin-bottom:12px;flex-wrap:wrap"><h2 style="margin:0">Resumen</h2>
+        <div class="seg" role="group" aria-label="Periodo">${Object.entries(per).map(([k, v]) => `<button type="button" data-per="${k}" aria-pressed="${k === periodo}">${v[2]}</button>`).join('')}</div></div>
+        <div class="table-wrap"><table><thead><tr><th>Empleado</th><th class="num">Días</th><th class="num">Horas</th><th class="num">Retardos</th><th class="num">Faltas</th></tr></thead><tbody>
+        ${resumen.map(r => `<tr><td>${esc(r.e.nombre)}</td><td class="num">${r.dias}</td><td class="num">${fmtDur(r.min)}</td><td class="num">${r.retardos}${r.minTarde ? `<small class="muted"> (${r.minTarde} min)</small>` : ''}</td><td class="num">${r.faltas}</td></tr>`).join('')}</tbody></table></div>
+        <p class="muted" style="margin-bottom:0;font-size:.8rem">Del ${fmtDay(pIni)} al ${fmtDay(pFin)}. Los retardos y faltas se calculan con el horario de cada empleado (sección Horarios).</p></section>
+
+      <section class="card" id="cfgChec"><h2>Cómo checan</h2>
+        <div class="checa-cfg">
+          <div><h3>📱 Con su celular</h3><p class="muted">Cada empleado con cuenta entra al sistema y toca “Marcar entrada”. Solo funciona si está en el autolavado.</p>
+            <p><b>${a.checador_lat != null ? '✅ Ubicación del autolavado guardada' : '⚠️ Falta guardar la ubicación del autolavado'}</b></p>
+            <button type="button" class="btn btn--sm btn--glass" data-ubic ${sinSql ? 'disabled' : ''}>${a.checador_lat != null ? 'Volver a guardar ubicación' : 'Guardar ubicación (hazlo estando en el local)'}</button>
+            <div class="grid2" style="margin-top:12px"><label class="field"><span>Distancia permitida (m)</span><input type="number" name="radio" min="30" max="2000" step="10" value="${a.checador_radio ?? 150}"></label>
+            <label class="field"><span>Tolerancia de retardo (min)</span><input type="number" name="tol" min="0" max="120" value="${tol}"></label></div>
+            <button type="button" class="btn btn--sm" data-cfg ${sinSql ? 'disabled' : ''}>Guardar</button></div>
+          <div><h3>🔢 Tablet en el local</h3><p class="muted">Deja una tablet o celular en el autolavado con el checador abierto. Cada empleado pone su PIN de 4 números.</p>
+            <button type="button" class="btn btn--sm" data-activar ${sinSql ? 'disabled' : ''}>Usar este aparato como checador</button>
+            <button type="button" class="btn btn--sm btn--danger" data-desactivar ${sinSql ? 'disabled' : ''}>Desactivar todos los checadores</button>
+            <ul class="list pins">${emps.map(e => `<li class="item" data-e="${e.id}"><div class="item__main"><strong>${esc(e.nombre)}</strong><small>${conPin.has(e.id) ? '✅ Tiene PIN' : 'Sin PIN'}</small></div>
+              <div class="item__side"><input class="pin-in" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" placeholder="PIN" aria-label="PIN de ${esc(e.nombre)}" ${sinSql ? 'disabled' : ''}><button type="button" class="btn btn--sm btn--glass" data-pin ${sinSql ? 'disabled' : ''}>Guardar</button></div></li>`).join('')}</ul></div>
+        </div></section>`;
+
+    miChecador($('#miChecador'));
+    $$('[data-shift]', main).forEach(b => b.addEventListener('click', () => go('asistencia', { periodo, fecha: b.dataset.shift === '0' ? hoy : [addDays(fecha, Number(b.dataset.shift)), hoy].sort()[0] })));
+    $('.datebar input', main).addEventListener('change', e => e.target.value && go('asistencia', { periodo, fecha: e.target.value }));
+    $$('[data-per]', main).forEach(b => b.addEventListener('click', () => go('asistencia', { fecha, periodo: b.dataset.per })));
+    $('#asisHoy').addEventListener('click', e => {
+      const b = e.target.closest('[data-borrar]'); if (!b) return;
+      confirmTwice(b, async () => { const { error } = await db.from('asistencias').delete().eq('id', Number(b.closest('[data-id]').dataset.id)); if (error) return fail(error); toast('Registro borrado'); go('asistencia', q); });
+    });
+    $('#manual').addEventListener('click', () => {
+      const { el, close } = sheet('Registro a mano', `<form>
+        <label class="field"><span>Empleado</span><select name="emp" required>${empOptions(null)}</select></label>
+        <label class="field"><span>Tipo</span></label>${chips('tipo', { entrada: 'Entrada', salida: 'Salida' }, 'entrada')}
+        <div class="grid2"><label class="field"><span>Día</span><input type="date" name="dia" value="${fecha}" max="${hoy}" required></label>
+        <label class="field"><span>Hora</span><input type="time" name="hora" required value="${horaLocal(new Date().toISOString())}"></label></div>
+        <label class="field"><span>Nota (opcional)</span><input name="nota" maxlength="200" placeholder="Ej.: Se le olvidó checar"></label>
+        <button class="btn btn--block">Guardar</button></form>`);
+      $('form', el).addEventListener('submit', async e => {
+        e.preventDefault(); const f = e.target;
+        const off = new Date(new Date().toLocaleString('en-US', { timeZone: 'UTC' })) - new Date(new Date().toLocaleString('en-US', { timeZone: C.ZONA }));
+        const iso = new Date(new Date(`${f.dia.value}T${f.hora.value}:00Z`).getTime() + off).toISOString();
+        const { error } = await db.from('asistencias').insert({ empleado_id: f.emp.value, tipo: f.tipo.value, fecha: iso, metodo: 'manual', notas: f.nota.value.trim() || null });
+        if (error) return fail(error); close(); toast('Registro guardado'); go('asistencia', { periodo, fecha: f.dia.value });
+      });
+    });
+    const cfg = $('#cfgChec');
+    $('[data-ubic]', cfg).addEventListener('click', async e => {
+      const b = e.currentTarget; b.disabled = true; b.textContent = 'Buscando ubicación…';
+      const p = await ubicacion(); b.disabled = false;
+      if (!p) { b.textContent = 'Guardar ubicación'; return toast('No se pudo leer la ubicación. Da permiso de ubicación al navegador.', 'error'); }
+      const { error } = await db.from('ajustes').update({ checador_lat: p.latitude, checador_lng: p.longitude }).eq('id', 1);
+      if (error) return fail(error); toast(`Ubicación guardada (precisión ±${Math.round(p.accuracy)} m)`); go('asistencia', q);
+    });
+    $('[data-cfg]', cfg).addEventListener('click', async () => {
+      const radio = Number($('[name=radio]', cfg).value), t = Number($('[name=tol]', cfg).value);
+      if (!(radio >= 30 && radio <= 2000) || !(t >= 0 && t <= 120)) return toast('Revisa los números', 'error');
+      const { error } = await db.from('ajustes').update({ checador_radio: radio, tolerancia_min: t }).eq('id', 1);
+      if (error) return fail(error); toast('Guardado'); go('asistencia', q);
+    });
+    $('[data-activar]', cfg).addEventListener('click', async () => {
+      const { data: tok, error } = await db.rpc('activar_checador', { p_nombre: navigator.userAgent.slice(0, 60) });
+      if (error) return fail(error);
+      try { localStorage.setItem('checador825', tok); } catch (e) { return toast('Este navegador no deja guardar datos', 'error'); }
+      location.href = 'checador.html';
+    });
+    $('[data-desactivar]', cfg).addEventListener('click', e => confirmTwice(e.currentTarget, async () => {
+      const { error } = await db.rpc('desactivar_checadores'); if (error) return fail(error);
+      try { localStorage.removeItem('checador825'); } catch (er) { /* nada */ }
+      toast('Checadores desactivados. Vuelve a activar la tablet cuando quieras.');
+    }));
+    $('.pins', cfg).addEventListener('click', async e => {
+      const b = e.target.closest('[data-pin]'); if (!b) return;
+      const li = b.closest('[data-e]'), pin = $('.pin-in', li).value.trim();
+      if (!/^\d{4}$/.test(pin)) return toast('El PIN deben ser 4 números', 'error');
+      const { error } = await db.rpc('poner_pin', { p_empleado: li.dataset.e, p_pin: pin });
+      if (error) return toast(error.message, 'error');
+      toast(`PIN guardado para ${empName(li.dataset.e)}. Díselo en persona.`); go('asistencia', q);
     });
   };
 
