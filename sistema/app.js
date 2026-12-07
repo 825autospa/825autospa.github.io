@@ -194,7 +194,7 @@
   const TOURS = {
     hoy: [
       { t: '¡Bienvenido al sistema de 825 AutoSpa!', d: 'Te enseño en un minuto cómo se usa. Cada sección tiene su propia guía que sale solo la primera vez. Puedes saltarla cuando quieras.' },
-      { el: ['.topnav', '.tabs'], t: 'El menú', d: 'Aquí cambias de sección: registrar lavados, citas, ventas, clientes, caja y reportes.' },
+      { el: '.tabs', t: 'El menú', d: 'Todo está ordenado por grupos: el día a día, clientes, equipo, negocio y configuración. En el celular, lo demás está en “Más”.' },
       { el: '.dash__bal', t: 'Lo que llevas hoy', d: 'El dinero del día comparado con ayer y separado por forma de pago. Desde aquí también registras un lavado o vendes un producto.' },
       { el: '.dash__st', t: 'Tarjetas rápidas', d: 'Toca cualquier tarjeta para ir directo: autos lavados, productos vendidos, citas por atender y clientes a los que toca recordar.' },
       { el: '.dash__cit', t: 'Citas de hoy', d: 'Las citas del día con botones para avisar por WhatsApp, confirmar o marcar que ya se atendieron.' },
@@ -251,7 +251,6 @@
       { el: '.main .view-head', t: 'Horarios', d: 'Los turnos de cada día. Toca un día para cambiarlo.' },
     ],
     asistencia: [
-      { el: '#miChecador', t: 'Checar entrada y salida', d: 'Al llegar toca “Marcar entrada” y al irte “Marcar salida”. Solo funciona si estás en el autolavado.' },
       { el: '#asisHoy', t: 'Quién llegó', d: 'Entrada, salida, horas trabajadas y si llegó a tiempo según su horario.' },
       { el: '.main .seg', t: 'Resumen', d: 'Días, horas, retardos y faltas de cada empleado por semana o mes. Sirve para pagar la nómina.' },
       { el: '#cfgChec', t: 'Cómo checan', d: 'Guarda la ubicación del autolavado, pon un PIN de 4 números a cada empleado y activa la tablet del local como checador.' },
@@ -413,11 +412,20 @@
   $$('.tabs [data-view], .topnav [data-view]').forEach(b => b.addEventListener('click', () => go(b.dataset.view)));
   $$('[data-go-view]').forEach(b => b.addEventListener('click', () => go(b.dataset.goView)));
   // En computadora el riel solo muestra íconos: el nombre sale al pasar el mouse
-  $$('.tabs [data-view]').forEach(b => { b.title = b.textContent.trim(); });
+  $$('.tabs [data-view]').forEach(b => { b.title = $('.tab__l', b)?.textContent.trim() || ''; });
   // Modo claro / oscuro (se recuerda en este aparato)
   const setTheme = t => { document.documentElement.dataset.theme = t; try { localStorage.setItem('tema825', t); } catch (e) {}
-    $$('[data-theme-set]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.themeSet === t))); };
-  $$('[data-theme-set]').forEach(b => b.addEventListener('click', () => setTheme(b.dataset.themeSet)));
+    $$('[data-action="tema"]').forEach(b => b.setAttribute('aria-label', t === 'dark' ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro')); };
+  $$('[data-action="tema"]').forEach(b => b.addEventListener('click', () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark')));
+  // Celular: "Más" abre todas las secciones agrupadas
+  $$('[data-action="mas"]').forEach(b => b.addEventListener('click', () => {
+    const grupos = $$('.tabs .tabs__group').filter(g => getComputedStyle(g).display !== 'none' || !g.hasAttribute('data-admin') || S.isAdmin);
+    const { el, close } = sheet('Secciones', `<div class="mas">${grupos.map(g => {
+      const bs = $$('[data-view]', g).filter(x => !x.hasAttribute('data-admin') || S.isAdmin);
+      return bs.length ? `<p class="tabs__title">${esc($('.tabs__title', g).textContent)}</p><div class="mas__grid">${bs.map(x => `<button type="button" class="mas__btn ${x.dataset.view === S.view ? 'is-active' : ''}" data-v="${x.dataset.view}">${$('svg', x).outerHTML}<span>${esc($('.tab__l', x).textContent)}</span></button>`).join('')}</div>` : '';
+    }).join('')}</div>`);
+    el.addEventListener('click', e => { const x = e.target.closest('[data-v]'); if (x) { close(); go(x.dataset.v); } });
+  }));
   setTheme(document.documentElement.dataset.theme || 'light');
   addEventListener('hashchange', () => { if (S.me && location.hash.slice(1) !== S.view) go(location.hash.slice(1)); });
 
@@ -592,7 +600,7 @@
       $$('table.act tbody tr', main).forEach(tr => { tr.hidden = (fTipo && tr.dataset.tipo !== fTipo) || (q && !tr.dataset.q.includes(q)); }); };
     $('#actQ').addEventListener('input', filtrar);
     $$('[data-f]', main).forEach(b => b.addEventListener('click', () => { fTipo = b.dataset.f; $$('[data-f]', main).forEach(x => x.setAttribute('aria-pressed', String(x === b))); filtrar(); }));
-    $('.topicons .dot').hidden = !porAvisar;
+    $$('[data-view="clientes"]').forEach(b => { b.dataset.badge = porAvisar ? String(porAvisar) : ''; });
   };
 
   // =========================================================
@@ -746,7 +754,7 @@
     const lista = (arr, vacio) => arr.length ? `<ul class="list">${arr.map(recItem).join('')}</ul>` : `<p class="empty">${vacio}</p>`;
 
     main.innerHTML = `
-      <div class="view-head"><h1>Clientes</h1><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn--sm btn--glass" type="button" data-go-regresar>Que regresen</button><button class="btn btn--sm" type="button" id="nuevoRec">+ Anotar cliente</button></div></div>
+      <div class="view-head"><h1>Clientes</h1><button class="btn btn--sm" type="button" id="nuevoRec">+ Anotar cliente</button></div>
       <div class="tiles">
         <div class="tile"><small>Por recordar hoy</small><strong>${toca.length}</strong></div>
         <div class="tile"><small>Próximos 7 días</small><strong>${pronto.length}</strong></div>
@@ -789,7 +797,6 @@
       else confirmTwice(b, async () => { const { error } = await db.from('comentarios').delete().eq('id', id); if (error) return fail(error); toast('Comentario borrado'); go('clientes'); });
     });
 
-    $('[data-go-regresar]').addEventListener('click', () => go('regresar'));
     $('#nuevoRec').addEventListener('click', () => {
       const { el, close } = sheet('Anotar cliente', `<form>
         <div class="grid2"><label class="field"><span>Nombre</span><input name="nombre" required minlength="2" maxlength="80"></label>
@@ -1724,7 +1731,6 @@
     main.innerHTML = `
       <div class="view-head"><div><h1>Asistencia</h1><p class="muted">Entradas, salidas, retardos y horas de tu equipo.</p></div><button class="btn btn--sm" type="button" id="manual" ${sinSql ? 'disabled' : ''}>+ Registro a mano</button></div>
       ${sinSql ? `<section class="card card--alerta"><h2>Falta un paso para activar el checador</h2><p class="muted" style="margin-top:0">Corre una vez <b>supabase/asistencia.sql</b> en Supabase (SQL Editor &gt; Run).</p></section>` : ''}
-      <div id="miChecador"></div>
       <div class="datebar">
         <button class="icon-btn" type="button" data-shift="-1" aria-label="Día anterior"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
         <input type="date" value="${fecha}" max="${hoy}" aria-label="Fecha">
@@ -1760,7 +1766,6 @@
               <div class="item__side"><input class="pin-in" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" placeholder="PIN" aria-label="PIN de ${esc(e.nombre)}" ${sinSql ? 'disabled' : ''}><button type="button" class="btn btn--sm btn--glass" data-pin ${sinSql ? 'disabled' : ''}>Guardar</button></div></li>`).join('')}</ul></div>
         </div></section>`;
 
-    miChecador($('#miChecador'));
     $$('[data-shift]', main).forEach(b => b.addEventListener('click', () => go('asistencia', { periodo, fecha: b.dataset.shift === '0' ? hoy : [addDays(fecha, Number(b.dataset.shift)), hoy].sort()[0] })));
     $('.datebar input', main).addEventListener('change', e => e.target.value && go('asistencia', { periodo, fecha: e.target.value }));
     $$('[data-per]', main).forEach(b => b.addEventListener('click', () => go('asistencia', { fecha, periodo: b.dataset.per })));

@@ -440,3 +440,62 @@ td.num, th.num { text-align: right; }
 .regs { margin-top: 14px; }
 .regs summary { cursor: pointer; font-weight: 600; font-size: .86rem; color: var(--muted); }
 .regs .list { margin-top: 10px; }
+
+/* ---------- Menú ordenado por grupos ---------- */
+.user { margin-left: auto !important; }
+.ic-moon, :root[data-theme="dark"] .ic-sun { display: none; }
+:root[data-theme="dark"] .ic-moon { display: inline; }
+.ic-sun svg, .ic-moon svg { display: block; }
+.tab__s, .tab-more { display: none; }
+[data-badge]:not([data-badge=""])::after {
+  content: attr(data-badge); position: absolute; top: 2px; right: 6px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px;
+  display: grid; place-items: center; font-size: .66rem; font-weight: 700; line-height: 1; color: #fff; background: var(--accent); box-shadow: 0 0 0 2px var(--card);
+}
+
+/* Celular: barra abajo con lo principal + "Más" */
+@media (max-width: 899px) {
+  .tabs { overflow: visible; }
+  .tabs__title { display: none; }
+  .tabs__group { display: contents; }
+  .tabs button[data-view]:not([data-main]) { display: none; }
+  .tabs button { flex: 1 1 0; min-width: 0; }
+  .tab__l { display: none; }
+  .tab__s { display: block; }
+  .tab-more { display: grid; }
+}
+
+/* Computadora: menú lateral con nombres, agrupado */
+@media (min-width: 900px) {
+  .app { grid-template-columns: 236px 1fr; }
+  .tabs { width: 210px; align-items: stretch; gap: 16px; margin: 6px 0 24px 18px; padding: 4px 0 8px; }
+  .tabs__group { display: grid; gap: 2px; }
+  .tabs__title { margin: 0 0 4px 12px; font-size: .66rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .tabs button[data-view] { display: flex; align-items: center; gap: 11px; width: 100%; height: 40px; padding: 0 12px; border-radius: 12px; justify-content: flex-start; font-size: .86rem; font-weight: 600; text-align: left; color: var(--muted); }
+  .tabs button[data-view] .tab__l { display: inline; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tabs button[data-view] svg { width: 18px; height: 18px; flex: none; }
+  .tabs button[data-view]:hover:not(.is-active) { background: var(--card); color: var(--text); box-shadow: var(--shadow); }
+  .tabs button[data-view].is-active { background: var(--ink); color: var(--on-ink); }
+  .tabs [data-badge]:not([data-badge=""])::after { top: 50%; right: 10px; transform: translateY(-50%); box-shadow: none; }
+  .main { padding-left: 22px; }
+}
+
+/* Hoja "Más" (celular) */
+.mas .tabs__title { display: block; margin: 14px 0 8px; font-size: .7rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.mas .tabs__title:first-child { margin-top: 0; }
+.mas__grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.mas__btn { display: grid; justify-items: center; gap: 6px; padding: 14px 6px; border: 0; border-radius: 16px; background: var(--card-2); color: var(--text); font: inherit; font-size: .76rem; font-weight: 600; cursor: pointer; text-align: center; }
+.mas__btn svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.mas__btn.is-active { background: var(--ink); color: var(--on-ink); }
+@media (min-width: 900px) {
+  .tabs { gap: 10px; }
+  .tabs button[data-view] { height: 36px; }
+}
+/* Con el menú lateral, el Resumen va en 2 columnas hasta pantallas grandes */
+@media (min-width: 1180px) and (max-width: 1439px) {
+  .dash { grid-template-columns: 1fr 1fr; grid-template-areas: "bal st" "ch ch" "side act" "cit cit"; }
+}
+.tabs .tab-more { display: none; }
+@media (max-width: 899px) { .tabs .tab-more { display: grid; } }
+@media (min-width: 1180px) and (max-width: 1439px) {
+  .dash { grid-template-areas: "bal st" "ch side" "act act" "cit cit"; }
+}
