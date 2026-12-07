@@ -21,6 +21,10 @@ alter table public.lavados add column if not exists fotos text[] not null defaul
 alter table public.lavados drop constraint if exists lavados_fotos_max;
 alter table public.lavados add constraint lavados_fotos_max check (cardinality(fotos) <= 6);
 
+-- Las placas se guardan sin guiones ni espacios (ABC-123-D → ABC123D) para que el buscador las encuentre
+update public.lavados set placas = nullif(upper(regexp_replace(placas, '[^A-Za-z0-9]', '', 'g')), '')
+ where placas is not null and placas <> upper(regexp_replace(placas, '[^A-Za-z0-9]', '', 'g'));
+
 create index if not exists lavados_placas_idx on public.lavados (placas);
 create index if not exists lavados_en_local_idx on public.lavados (fecha) where entregado is null;
 
