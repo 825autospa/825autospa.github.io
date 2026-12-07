@@ -193,6 +193,10 @@
   // ---------- Guías paso a paso (salen solas una vez por sección; el botón "Cómo funciona" las repite) ----------
   const MENU = v => [`.topnav [data-view="${v}"]`, `.tabs [data-view="${v}"]`];
   const TOURS = {
+    placas: [
+      { el: '#enLocal', t: 'Autos en el local', d: 'Cada auto registrado aparece aquí hasta que se entrega. Al entregarlo, revisa con el cliente las fotos de cómo llegó.' },
+      { el: '#plQ', t: 'Buscar por placa', d: 'Escribe una placa (o parte) y verás cada visita: fotos, daños, quién lo recibió, lo lavó y lo entregó.' },
+    ],
     hoy: [
       { t: '¡Bienvenido al sistema de 825 AutoSpa!', d: 'Te enseño en un minuto cómo se usa. Cada sección tiene su propia guía que sale solo la primera vez. Puedes saltarla cuando quieras.' },
       { el: '.tabs', t: 'El menú', d: 'Todo está ordenado por grupos: el día a día, clientes, equipo, negocio y configuración. En el celular, lo demás está en “Más”.' },
@@ -203,7 +207,9 @@
       { el: '.tour-help', t: '¿Dudas?', d: 'Este botón repite la guía de la sección en la que estés.' },
     ],
     registrar: [
-      { el: '#lavForm .chips', t: 'Registrar un lavado', d: 'Cada auto que se lava se anota aquí. Primero elige el tipo de vehículo.' },
+      { el: '#lavForm [name="placas"]', t: 'Primero las placas', d: 'Son obligatorias. Si el auto ya vino antes, verás su historial y sus datos se llenan solos.' },
+      { el: '#lavForm .llegada', t: 'Así llegó el auto', d: 'Toma fotos de los 4 lados y marca los golpes o rayones que ya traía. Sirven de prueba si hay un reclamo.' },
+      { el: '#lavForm [data-chips="tipo_vehiculo"]', t: 'Tipo de vehículo', d: 'Elige el tipo de vehículo.' },
       { el: '#lavForm [name="servicio_id"]', t: 'Servicio y cobro', d: 'Elige el servicio; el precio se llena solo y lo puedes cambiar si cobraste otra cantidad.' },
       { el: '#lavForm [name="empleado_id"]', t: '¿Quién lo lavó?', d: 'Así cada quien ve lo que hizo en el día y salen los reportes por empleado.' },
       { el: '#lavForm [name="recordar"]', t: 'Recordatorio', d: 'Si anotas el teléfono, el sistema te avisa cuándo mandarle WhatsApp para su próximo lavado.' },
@@ -633,6 +639,125 @@
     $('#actQ').addEventListener('input', filtrar);
     $$('[data-f]', main).forEach(b => b.addEventListener('click', () => { fTipo = b.dataset.f; $$('[data-f]', main).forEach(x => x.setAttribute('aria-pressed', String(x === b))); filtrar(); }));
     $$('[data-view="clientes"]').forEach(b => { b.dataset.badge = porAvisar ? String(porAvisar) : ''; });
+    db.rpc('autos_en_local').then(({ data }) => {
+      if (S.view !== 'hoy' || !data?.length || $('.enlocal', main)) return;
+      $('.view-head', main).insertAdjacentHTML('afterend', `<button type="button" class="enlocal"><span class="placa">${esc(data[data.length - 1].placas || '—')}</span>
+        <span><b>${data.length} ${data.length === 1 ? 'auto' : 'autos'} en el local</b><small>Toca para ver y entregar</small></span><span aria-hidden="true">›</span></button>`);
+      $('.enlocal', main).addEventListener('click', () => go('placas'));
+    }).catch(() => {});
+  };
+
+  // =========================================================
+  // PLACAS: fotos del auto al llegar, entrada / entrega y buscador
+  // =========================================================
+  const normPlaca = s => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const placaOk = p => /^[A-Z0-9]{4,10}$/.test(p);
+  const faltaPlacasSql = e => /fotos|danos|entregad|autos_en_local|entregar_lavado|bucket|not found|schema cache|does not exist/i.test(e?.message || '');
+  const SQL_PLACAS = 'Falta correr supabase/placas.sql en Supabase';
+  const DANOS = ['Sin daños', 'Rayones', 'Golpe', 'Vidrio estrellado', 'Rin raspado', 'Faro roto', 'Pintura dañada'];
+  const MAX_FOTOS = 6;
+  const quienEntrego = uid => S.empleados.find(e => e.user_id === uid)?.nombre || '—';
+  const horaCorta = iso => new Date(iso).toLocaleTimeString('es-MX', { timeZone: C.ZONA, hour: 'numeric', minute: '2-digit' });
+  const subirFotoAuto = async (file, placa) => {
+    const blob = await achicarFoto(file);
+    const path = `${ymd()}/${placa || 'auto'}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}.jpg`;
+    const { error } = await db.storage.from('autos').upload(path, blob, { contentType: 'image/jpeg', upsert: false });
+    if (error) throw error;
+    return path;
+  };
+  // Las fotos son privadas: se piden ligas que duran una hora
+  const ligasFotos = async paths => {
+    const todas = [...new Set(paths.filter(Boolean))], map = {};
+    for (let i = 0; i < todas.length; i += 100) {
+      const { data } = await db.storage.from('autos').createSignedUrls(todas.slice(i, i + 100), 3600);
+      (data || []).forEach(d => { if (d.signedUrl) map[d.path] = d.signedUrl; });
+    }
+    return map;
+  };
+  const miniaturas = (paths, map) => {
+    const urls = (paths || []).map(p => map[p]).filter(Boolean);
+    return urls.length ? `<div class="fotos">${urls.map((u, i) => `<button type="button" class="foto" data-fotos="${esc(JSON.stringify(urls))}" data-i="${i}" aria-label="Ver foto ${i + 1}"><img src="${esc(u)}" alt="" loading="lazy"></button>`).join('')}</div>` : '';
+  };
+  // Toca una miniatura: se abren las fotos en grande
+  document.addEventListener('click', e => {
+    const b = e.target.closest('.foto[data-fotos]'); if (!b) return;
+    const urls = JSON.parse(b.dataset.fotos), i = Number(b.dataset.i);
+    const { el } = sheet(`Foto ${i + 1} de ${urls.length}`, `<div class="fotos-big">${urls.map((u, k) => `<a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="Foto ${k + 1}"></a>`).join('')}</div>`);
+    requestAnimationFrame(() => $$('.fotos-big img', el)[i]?.scrollIntoView({ block: 'start' }));
+  });
+  const textoDanos = l => l.danos ? `<p class="auto__danos">${l.danos === 'Sin daños' ? '✅' : '⚠️'} ${esc(l.danos)}</p>` : '';
+
+  // Entregar: se revisa con el cliente cómo llegó el auto
+  const entregar = async (l, despues) => {
+    const map = await ligasFotos(l.fotos || []);
+    const { el, close } = sheet(`Entregar ${l.placas || 'auto'}`, `
+      <p class="muted" style="margin-top:0">Llegó a las ${horaCorta(l.fecha)}${l.vehiculo ? ' · ' + esc(l.vehiculo) : ''}${l.cliente_nombre ? ' · ' + esc(l.cliente_nombre) : ''}.
+        Revisa con el cliente que el auto salga igual que como llegó.</p>
+      ${textoDanos(l) || '<p class="muted">No se anotaron golpes ni rayones al llegar.</p>'}
+      ${miniaturas(l.fotos, map) || '<p class="muted">No se tomaron fotos al llegar.</p>'}
+      <button class="btn btn--block" type="button" data-ok style="margin-top:16px">Entregado al cliente</button>`);
+    $('[data-ok]', el).addEventListener('click', async ev => {
+      ev.target.disabled = true;
+      const { data, error } = await db.rpc('entregar_lavado', { p_id: l.id });
+      if (error) { ev.target.disabled = false; return fail(faltaPlacasSql(error) ? new Error(SQL_PLACAS) : error); }
+      close(); toast(`${l.placas || 'Auto'} entregado a las ${horaCorta(data || new Date().toISOString())}`); despues?.();
+    });
+  };
+
+  VIEWS.placas = async (q = '') => {
+    q = normPlaca(q);
+    const loc = await db.rpc('autos_en_local');
+    const sinSql = !!loc.error, autos = loc.data || [];
+    let res = [];
+    if (q) {
+      const r = await db.from('lavados').select('*').ilike('placas', `%${q}%`).order('fecha', { ascending: false }).limit(300);
+      if (r.error) throw r.error; res = r.data;
+    }
+    const map = await ligasFotos([...autos, ...res].flatMap(l => l.fotos || []));
+    // Agrupa por placa (la búsqueda puede traer varias que se parecen)
+    const grupos = {};
+    res.filter(l => l.placas).forEach(l => { (grupos[l.placas] = grupos[l.placas] || []).push(l); });
+    const exacta = Object.keys(grupos).sort((a, b) => (b === q) - (a === q) || grupos[b].length - grupos[a].length);
+    main.innerHTML = `
+      <div class="view-head"><div><h1>Placas</h1><p class="muted">Autos en el local, entregas y el historial de cada auto.</p></div>
+        <button class="btn btn--sm" type="button" data-go="registrar">+ Recibir auto</button></div>
+      ${sinSql ? `<section class="card card--alerta"><h2>Falta un paso para activar las fotos y entregas</h2>
+        <p class="muted" style="margin-top:0">Hay que correr una sola vez <b>supabase/placas.sql</b> en Supabase (SQL Editor &gt; Run). El buscador ya funciona.</p></section>` : ''}
+
+      <section class="card" id="enLocal"><div class="card__top" style="margin-bottom:10px"><h2 style="margin:0">En el local ahora</h2><span class="chip-sm">${autos.length} ${autos.length === 1 ? 'auto' : 'autos'}</span></div>
+        ${autos.length ? `<ul class="list">${autos.map(l => `<li class="item auto" data-id="${l.id}">
+          <span class="placa">${esc(l.placas || '—')}</span>
+          <div class="item__main"><strong>${esc(l.vehiculo || TIPOS[l.tipo_vehiculo] || 'Auto')} · ${esc(servName(l.servicio_id))}</strong>
+            <small>Llegó ${horaCorta(l.fecha)}${ymd(new Date(l.fecha)) !== ymd() ? ' (' + fmtDay(ymd(new Date(l.fecha))) + ')' : ''} · lo lava ${esc(empName(l.empleado_id))} · ${(l.fotos || []).length} ${(l.fotos || []).length === 1 ? 'foto' : 'fotos'}</small></div>
+          <button class="btn btn--sm" type="button" data-entregar>Entregar</button>
+          <div class="auto__extra">${textoDanos(l)}${miniaturas(l.fotos, map)}</div></li>`).join('')}</ul>`
+          : `<p class="empty">${sinSql ? 'Disponible al correr el paso de arriba.' : 'No hay autos esperando. Cuando registres un lavado, el auto aparece aquí hasta que se entregue.'}</p>`}
+      </section>
+
+      <section class="card"><h2>Buscar por placa</h2>
+        <form id="plQ" class="placa-buscar" role="search"><input name="q" value="${esc(q)}" placeholder="Ej.: ABC123D o parte de la placa" autocapitalize="characters" autocomplete="off" aria-label="Placa">
+          <button class="btn" type="submit">Buscar</button></form>
+        <div id="plRes">${!q ? '<p class="muted" style="margin:12px 0 0">Escribe la placa completa o una parte. Verás cada visita: fotos, daños, quién lo recibió, lo lavó y lo entregó, y cuánto pagó.</p>'
+          : !res.length ? `<p class="empty">No hay lavados con placas parecidas a “${esc(q)}”.</p>`
+          : exacta.map(p => { const v = grupos[p], u = v[0], total = v.reduce((s, l) => s + Number(l.monto), 0);
+            return `<div class="placa-res">
+              <div class="placa-res__head"><span class="placa placa--big">${esc(p)}</span>
+                <div><strong>${esc(u.vehiculo || TIPOS[u.tipo_vehiculo] || '')}</strong>
+                  <small class="muted">${v.length} ${v.length === 1 ? 'visita' : 'visitas'} · ${money(total)}${u.cliente_nombre ? ' · ' + esc(u.cliente_nombre) : ''}${u.cliente_telefono ? ' · ' + esc(u.cliente_telefono) : ''}</small></div></div>
+              <ol class="visitas">${v.map(l => `<li>
+                <div class="visita__top"><strong>${fmtStamp(l.fecha)}</strong><span>${money(l.monto)} · ${PAGOS[l.forma_pago]}</span></div>
+                <p>${esc(servName(l.servicio_id))} · lo lavó ${esc(empName(l.empleado_id))}${l.registrado_por ? ' · lo recibió ' + esc(quienEntrego(l.registrado_por)) : ''}</p>
+                <p class="muted">${l.entregado ? `Entrada ${horaCorta(l.fecha)} → entregado ${horaCorta(l.entregado)}${l.entregado_por ? ' por ' + esc(quienEntrego(l.entregado_por)) : ''}` : 'entregado' in l ? '<b class="txt-acc">Sigue en el local</b>' : ''}</p>
+                ${textoDanos(l)}${l.notas ? `<p class="muted">📝 ${esc(l.notas)}</p>` : ''}${miniaturas(l.fotos, map)}</li>`).join('')}</ol></div>`; }).join('')}</div>
+      </section>`;
+
+    $$('[data-go]', main).forEach(b => b.addEventListener('click', () => go(b.dataset.go)));
+    $('#plQ').addEventListener('submit', e => { e.preventDefault(); go('placas', e.target.q.value); });
+    $$('[data-entregar]', main).forEach(b => b.addEventListener('click', () => {
+      const l = autos.find(a => a.id === Number(b.closest('[data-id]').dataset.id));
+      entregar(l, () => go('placas', q));
+    }));
+    if (!q && !sinSql && !autos.length) $('#plQ input').focus();
   };
 
   // =========================================================
@@ -645,6 +770,18 @@
       <div class="view-head"><h1>Registrar lavado</h1></div>
       ${c ? `<p class="card" style="padding:12px 14px">Cita de <strong>${esc(c.cliente_nombre)}</strong> · ${fmtTime(c.hora)}</p>` : ''}
       <form class="card" id="lavForm" autocomplete="off">
+        <div class="grid2">
+          <label class="field field--placa"><span>Placas <b class="req">obligatorias</b></span><input name="placas" required maxlength="14" autocapitalize="characters" placeholder="ABC-123-D" aria-describedby="placaHist"></label>
+          <label class="field"><span>Vehículo</span><input name="vehiculo" maxlength="80" placeholder="Marca, modelo, color" value="${esc(c?.vehiculo || '')}"></label>
+        </div>
+        <div class="placa-hist" id="placaHist" hidden></div>
+        <fieldset class="llegada"><legend>Así llegó el auto</legend>
+          <p class="muted">Toma fotos de los 4 lados y de cualquier golpe o rayón. Sirven de prueba si después hay un reclamo.</p>
+          <div class="fotos fotos--edit" id="fotosPrev"></div>
+          <label class="btn btn--glass btn--block foto-add"><input type="file" accept="image/*" capture="environment" multiple id="fotoIn" class="sr-only">📷 Tomar fotos <small id="fotoCuenta">(0 de ${MAX_FOTOS})</small></label>
+          <div class="chips" id="danosChips" role="group" aria-label="Daños que ya traía">${DANOS.map(d => `<button type="button" class="chip" data-d="${d}" aria-pressed="false">${d}</button>`).join('')}</div>
+          <label class="field"><span>Detalle de golpes o rayones</span><input name="danos_txt" maxlength="300" placeholder="Ej.: rayón en puerta trasera derecha"></label>
+        </fieldset>
         <label class="field"><span>Tipo de vehículo</span></label>${chips('tipo_vehiculo', TIPOS, c?.tipo_vehiculo || 'carro')}
         <label class="field"><span>Servicio</span><select name="servicio_id" required>${servOptions(guess)}</select></label>
         <div class="grid2">
@@ -652,10 +789,6 @@
           <label class="field"><span>Lo lavó</span><select name="empleado_id">${empOptions(S.me.id)}</select></label>
         </div>
         <label class="field"><span>Forma de pago</span></label>${chips('forma_pago', PAGOS, 'efectivo')}
-        <div class="grid2">
-          <label class="field"><span>Placas</span><input name="placas" maxlength="12" autocapitalize="characters"></label>
-          <label class="field"><span>Vehículo</span><input name="vehiculo" maxlength="80" placeholder="Marca, modelo, color" value="${esc(c?.vehiculo || '')}"></label>
-        </div>
         <div class="grid2">
           <label class="field"><span>Cliente</span><input name="cliente_nombre" maxlength="80" value="${esc(c?.cliente_nombre || '')}"></label>
           <label class="field"><span>Teléfono</span><input name="cliente_telefono" type="tel" inputmode="tel" maxlength="20" value="${esc(c?.cliente_telefono || '')}"></label>
@@ -671,20 +804,95 @@
     const fillPrice = () => { if (touched) return; const s = S.servicios.find(x => x.id === Number(f.servicio_id.value)); f.monto.value = s?.precio_base ?? ''; };
     f.monto.addEventListener('input', () => { touched = true; });
     f.servicio_id.addEventListener('change', fillPrice); fillPrice();
+
+    // Placas: en mayúsculas y, si ya vino antes, se muestra su historial y se llenan sus datos
+    let histT;
+    f.placas.addEventListener('input', () => {
+      const pos = f.placas.selectionStart; f.placas.value = f.placas.value.toUpperCase(); f.placas.setSelectionRange(pos, pos);
+      clearTimeout(histT); histT = setTimeout(async () => {
+        const p = normPlaca(f.placas.value), box = $('#placaHist');
+        if (!placaOk(p)) { box.hidden = true; return; }
+        const { data } = await db.from('lavados').select('*').eq('placas', p).order('fecha', { ascending: false }).limit(50);
+        if (normPlaca(f.placas.value) !== p) return;
+        if (!data?.length) { box.hidden = false; box.innerHTML = '🆕 Primera vez que viene este auto.'; return; }
+        const u = data[0], conDanos = data.find(l => l.danos && l.danos !== 'Sin daños');
+        box.hidden = false;
+        box.innerHTML = `🔁 Ya vino <b>${data.length} ${data.length === 1 ? 'vez' : 'veces'}</b> · la última el ${fmtStamp(u.fecha)}${u.vehiculo ? ' · ' + esc(u.vehiculo) : ''}${u.cliente_nombre ? ' · ' + esc(u.cliente_nombre) : ''}
+          ${conDanos ? `<br>⚠️ Daños anotados antes (${fmtDay(ymd(new Date(conDanos.fecha)))}): ${esc(conDanos.danos)}` : ''}
+          <br><button type="button" class="linklike" data-ver-placa="${esc(p)}">Ver su historial completo</button>`;
+        if (!f.vehiculo.value && u.vehiculo) f.vehiculo.value = u.vehiculo;
+        if (!f.cliente_nombre.value && u.cliente_nombre) f.cliente_nombre.value = u.cliente_nombre;
+        if (!f.cliente_telefono.value && u.cliente_telefono) f.cliente_telefono.value = u.cliente_telefono;
+        if (!c && u.tipo_vehiculo) $(`[data-chips="tipo_vehiculo"] [data-value="${u.tipo_vehiculo}"]`, f)?.click();
+      }, 450);
+    });
+    $('#placaHist').addEventListener('click', e => { const b = e.target.closest('[data-ver-placa]'); if (b) go('placas', b.dataset.verPlaca); });
+
+    // Fotos de cómo llegó el auto
+    const fotos = [];
+    const pintarFotos = () => {
+      $('#fotosPrev').innerHTML = fotos.map((x, i) => `<div class="foto"><img src="${x.url}" alt="Foto ${i + 1}"><button type="button" class="foto__x" data-quitar="${i}" aria-label="Quitar foto ${i + 1}">×</button></div>`).join('');
+      $('#fotoCuenta').textContent = `(${fotos.length} de ${MAX_FOTOS})`;
+      $('.foto-add', f).classList.toggle('is-full', fotos.length >= MAX_FOTOS);
+    };
+    $('#fotoIn').addEventListener('change', e => {
+      const nuevas = [...e.target.files].filter(x => x.type.startsWith('image/'));
+      if (fotos.length + nuevas.length > MAX_FOTOS) toast(`Máximo ${MAX_FOTOS} fotos por auto`, 'error');
+      nuevas.slice(0, MAX_FOTOS - fotos.length).forEach(file => fotos.push({ file, url: URL.createObjectURL(file) }));
+      e.target.value = ''; pintarFotos();
+    });
+    $('#fotosPrev').addEventListener('click', e => {
+      const b = e.target.closest('[data-quitar]'); if (!b) return;
+      const [x] = fotos.splice(Number(b.dataset.quitar), 1); URL.revokeObjectURL(x.url); pintarFotos();
+    });
+    // Daños: "Sin daños" quita los demás y al revés
+    $('#danosChips').addEventListener('click', e => {
+      const b = e.target.closest('.chip'); if (!b) return;
+      const on = b.getAttribute('aria-pressed') !== 'true';
+      b.setAttribute('aria-pressed', String(on));
+      if (on) $$('#danosChips .chip').forEach(x => { if (x !== b && (b.dataset.d === 'Sin daños' || x.dataset.d === 'Sin daños')) x.setAttribute('aria-pressed', 'false'); });
+    });
+
     f.addEventListener('submit', async e => {
       e.preventDefault();
-      const btn = $('[type=submit]', f); btn.disabled = true;
+      const btn = $('[type=submit]', f);
+      const placa = normPlaca(f.placas.value);
+      if (!placaOk(placa)) { toast('Escribe las placas (o el número del permiso si no trae)', 'error'); f.placas.focus(); return; }
+      if (!fotos.length && !btn.dataset.armed) {
+        btn.dataset.armed = '1'; const old = btn.textContent; btn.textContent = '¿Guardar sin fotos? Toca otra vez';
+        setTimeout(() => { delete btn.dataset.armed; btn.textContent = old; }, 4000);
+        return;
+      }
+      const sel = $$('#danosChips .chip').filter(x => x.getAttribute('aria-pressed') === 'true').map(x => x.dataset.d);
+      const det = f.danos_txt.value.trim();
+      const danos = [sel.join(', '), det].filter(Boolean).join(' — ').slice(0, 500);
+      btn.disabled = true; const txtBtn = 'Guardar lavado';
       const tel = f.cliente_telefono.value.replace(/\D/g, '');
       const row = {
         tipo_vehiculo: f.tipo_vehiculo.value, servicio_id: Number(f.servicio_id.value), monto: Number(f.monto.value),
         forma_pago: f.forma_pago.value, empleado_id: f.empleado_id.value || null,
-        placas: f.placas.value.trim().toUpperCase() || null, vehiculo: f.vehiculo.value.trim() || null,
+        placas: placa, vehiculo: f.vehiculo.value.trim() || null,
         cliente_nombre: f.cliente_nombre.value.trim() || null, cliente_telefono: tel.length >= 7 ? tel : null,
         notas: f.notas.value.trim() || null, cita_id: c?.id || null,
       };
+      const subidas = [];
+      try {
+        for (let i = 0; i < fotos.length; i++) { btn.textContent = `Subiendo fotos ${i + 1} de ${fotos.length}…`; subidas.push(await subirFotoAuto(fotos[i].file, placa)); }
+      } catch (err) {
+        if (subidas.length) db.storage.from('autos').remove(subidas).catch(() => {});
+        btn.disabled = false; btn.textContent = txtBtn;
+        return fail(faltaPlacasSql(err) ? new Error(SQL_PLACAS) : err);
+      }
+      if (subidas.length) row.fotos = subidas;
+      if (danos) row.danos = danos;
+      btn.textContent = 'Guardando…';
       const { error } = await db.from('lavados').insert(row);
-      btn.disabled = false;
-      if (error) return fail(error);
+      btn.disabled = false; btn.textContent = txtBtn;
+      if (error) {
+        if (subidas.length) db.storage.from('autos').remove(subidas).catch(() => {});
+        return fail(faltaPlacasSql(error) ? new Error(SQL_PLACAS) : error);
+      }
+      fotos.forEach(x => URL.revokeObjectURL(x.url));
       if (c) await db.from('citas').update({ estado: 'atendida' }).eq('id', c.id);
       if (f.recordar.value) {
         if (tel.length < 10) toast('Lavado guardado, pero sin teléfono a 10 dígitos no se puede anotar el recordatorio', 'error');
@@ -693,7 +901,7 @@
           if (r.error) fail(r.error);
         }
       }
-      toast(`Lavado guardado · ${money(row.monto)}`);
+      toast(`Lavado guardado · ${placa} · ${money(row.monto)}`);
       c ? go('hoy') : go('registrar');
     });
   };
@@ -871,19 +1079,20 @@
       <section class="card"><h2>${data.length} lavados · ${money(total)}</h2>
       ${data.length ? `<div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Servicio</th><th>Vehículo</th><th>Lavó</th><th>Pago</th><th class="num">Monto</th>${S.isAdmin ? '<th></th>' : ''}</tr></thead><tbody>
         ${data.map(l => `<tr data-id="${l.id}"><td>${fmtStamp(l.fecha)}</td><td>${esc(servName(l.servicio_id))}</td>
-          <td>${esc(TIPOS[l.tipo_vehiculo])}${l.placas ? ' · ' + esc(l.placas) : ''}${l.vehiculo ? ' · ' + esc(l.vehiculo) : ''}</td>
+          <td>${esc(TIPOS[l.tipo_vehiculo])}${l.placas ? ` · <button type="button" class="linklike" data-placa="${esc(l.placas)}">${esc(l.placas)}</button>` : ''}${l.vehiculo ? ' · ' + esc(l.vehiculo) : ''}${(l.fotos || []).length ? ' · 📷' + l.fotos.length : ''}${l.danos && l.danos !== 'Sin daños' ? ' · ⚠️' : ''}</td>
           <td>${esc(empName(l.empleado_id))}</td><td>${PAGOS[l.forma_pago]}</td><td class="num">${money(l.monto)}</td>
           ${S.isAdmin ? '<td><button class="btn btn--sm btn--danger" type="button" data-del>Borrar</button></td>' : ''}</tr>`).join('')}
       </tbody></table></div>` : '<p class="empty">Sin lavados en este periodo.</p>'}</section>`;
     $('#hf').addEventListener('change', e => { const f = e.currentTarget; go('historial', { desde: f.desde.value, hasta: f.hasta.value, empleado: f.empleado?.value, servicio: f.servicio.value }); });
     main.addEventListener('click', e => {
+      const pl = e.target.closest('[data-placa]'); if (pl) { go('placas', pl.dataset.placa); return; }
       const b = e.target.closest('[data-del]'); if (!b) return;
       const id = Number(b.closest('tr').dataset.id);
       confirmTwice(b, async () => { const { error } = await db.from('lavados').delete().eq('id', id); if (error) return fail(error); toast('Lavado borrado'); go('historial', q); });
     });
     $('#csv')?.addEventListener('click', () => downloadCsv(`lavados_${desde}_a_${hasta}.csv`, [
-      ['Fecha', 'Servicio', 'Tipo', 'Placas', 'Vehículo', 'Cliente', 'Teléfono', 'Lavó', 'Forma de pago', 'Monto', 'Notas'],
-      ...data.map(l => [fmtStamp(l.fecha), servName(l.servicio_id), TIPOS[l.tipo_vehiculo], l.placas, l.vehiculo, l.cliente_nombre, l.cliente_telefono, empName(l.empleado_id), PAGOS[l.forma_pago], l.monto, l.notas]),
+      ['Entrada', 'Entregado', 'Servicio', 'Tipo', 'Placas', 'Vehículo', 'Cliente', 'Teléfono', 'Lavó', 'Forma de pago', 'Monto', 'Daños al llegar', 'Fotos', 'Notas'],
+      ...data.map(l => [fmtStamp(l.fecha), l.entregado ? fmtStamp(l.entregado) : '', servName(l.servicio_id), TIPOS[l.tipo_vehiculo], l.placas, l.vehiculo, l.cliente_nombre, l.cliente_telefono, empName(l.empleado_id), PAGOS[l.forma_pago], l.monto, l.danos, (l.fotos || []).length, l.notas]),
     ]));
   };
 
