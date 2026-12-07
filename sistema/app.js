@@ -199,7 +199,7 @@
     ],
     hoy: [
       { t: '¡Bienvenido al sistema de 825 AutoSpa!', d: 'Te enseño en un minuto cómo se usa. Cada sección tiene su propia guía que sale solo la primera vez. Puedes saltarla cuando quieras.' },
-      { el: '.tabs', t: 'El menú', d: 'Todo está ordenado por grupos: el día a día, clientes, equipo, negocio y configuración. En el celular, lo demás está en “Más”.' },
+      { el: ['.gnav', '.tabs'], t: 'El menú', d: 'Arriba eliges el área (día a día, clientes, equipo, negocio, configuración) y a la izquierda sus secciones. En el celular, lo demás está en “Más”.' },
       { el: '.dash__bal', t: 'Lo que llevas hoy', d: 'El dinero del día comparado con ayer y separado por forma de pago. Desde aquí también registras un lavado o vendes un producto.' },
       { el: '.dash__st', t: 'Tarjetas rápidas', d: 'Toca cualquier tarjeta para ir directo: autos lavados, productos vendidos, citas por atender y clientes a los que toca recordar.' },
       { el: '.dash__cit', t: 'Citas de hoy', d: 'Las citas del día con botones para avisar por WhatsApp, confirmar o marcar que ya se atendieron.' },
@@ -410,6 +410,7 @@
     S.view = view; S.arg = arg;
     if (location.hash !== '#' + view) history.replaceState(null, '', '#' + view);
     $$('.tabs [data-view], .topnav [data-view]').forEach(b => b.classList.toggle('is-active', b.dataset.view === view));
+    marcarArea(view);
     // Contenedor nuevo en cada vista: así no se acumulan los eventos de vistas anteriores
     const fresh = main.cloneNode(false); main.replaceWith(fresh); main = fresh;
     main.innerHTML = '<p class="empty">Cargando…</p>';
@@ -417,6 +418,19 @@
     VIEWS[view](arg).then(() => { countUp(main); guiaAuto(view); }).catch(fail);
   }
   $$('.tabs [data-view], .topnav [data-view]').forEach(b => b.addEventListener('click', () => go(b.dataset.view)));
+  // Áreas arriba (como el diseño de referencia): cada una abre su primera sección
+  const grupos = $$('.tabs .tabs__group');
+  $('.gnav').innerHTML = grupos.map((g, i) => `<button type="button" data-area="${i}"${g.hasAttribute('data-admin') ? ' data-admin' : ''}>${esc($('.tabs__title', g).textContent)}</button>`).join('');
+  $$('.gnav [data-area]').forEach(b => b.addEventListener('click', () => {
+    const v = $$('[data-view]', grupos[Number(b.dataset.area)]).find(x => !x.hasAttribute('data-admin') || S.isAdmin);
+    if (v) go(v.dataset.view);
+  }));
+  function marcarArea(view) {
+    const g = $(`.tabs [data-view="${view}"]`)?.closest('.tabs__group');
+    grupos.forEach((x, i) => { x.classList.toggle('is-current', x === g); $(`.gnav [data-area="${i}"]`)?.classList.toggle('is-active', x === g); });
+  }
+  $('[data-bell]').addEventListener('click', () => go('citas'));
+  $('[data-action="buscar"]').addEventListener('click', () => { S.enfocarBusqueda = true; go('placas'); });
   $$('[data-go-view]').forEach(b => b.addEventListener('click', () => go(b.dataset.goView)));
   // En computadora el riel solo muestra íconos: el nombre sale al pasar el mouse
   $$('.tabs [data-view]').forEach(b => { b.title = $('.tab__l', b)?.textContent.trim() || ''; });
@@ -758,7 +772,8 @@
       const l = autos.find(a => a.id === Number(b.closest('[data-id]').dataset.id));
       entregar(l, () => go('placas', q));
     }));
-    if (!q && !sinSql && !autos.length) $('#plQ input').focus();
+    if (!q && (S.enfocarBusqueda || (!sinSql && !autos.length))) { $('#plQ input').focus(); $('#plQ').scrollIntoView({ block: 'center' }); }
+    S.enfocarBusqueda = false;
   };
 
   // =========================================================
