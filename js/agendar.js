@@ -46,7 +46,7 @@
     state.ajustes = data;
     const hoy = new Date(ymd(new Date()) + 'T12:00:00');
     daysEl.innerHTML = '';
-    for (let i = 0; i <= Math.min(data.dias_anticipacion, 21); i++) {
+    for (let i = 0; i <= data.dias_anticipacion; i++) {
       const d = new Date(hoy); d.setDate(hoy.getDate() + i);
       if (!data.dias_abierto.includes(d.getDay())) continue;
       const b = document.createElement('button');
@@ -96,7 +96,7 @@
     if (form.empresa.value) return;                                    // trampa para robots
     if (!state.fecha || !state.hora) { say('Elige el día y la hora de tu cita.', 'error'); return; }
     if (!form.reportValidity()) return;
-    const tel = form.telefono.value.replace(/\D/g, '');
+    const tel = form.telefono.value.replace(/\D/g, '').slice(-10);
     if (tel.length < 10) { say('Escribe tu WhatsApp a 10 dígitos.', 'error'); form.telefono.focus(); return; }
 
     const btn = form.querySelector('[type=submit]');
@@ -118,6 +118,7 @@
       const lleno = /lleno/i.test(error.message);
       say(lleno ? 'Ese horario se acaba de llenar. Elige otro, por favor.' :
         /varias citas/i.test(error.message) ? 'Ya tienes citas pendientes con este número. Escríbenos por WhatsApp.' :
+        /disponible/i.test(error.message) ? 'Ese servicio ya no está disponible. Elige otro, por favor.' :
         'No se pudo agendar. Intenta de nuevo o escríbenos por WhatsApp.', 'error');
       if (lleno) { const b = daysEl.querySelector('[aria-pressed=true]'); if (b) pickDay(b); }
       return;

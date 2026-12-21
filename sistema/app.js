@@ -19,11 +19,24 @@
   const moneyShort = n => n >= 1000 ? '$' + (n / 1000).toFixed(n >= 10000 ? 0 : 1) + 'k' : '$' + Math.round(n);
   const ymd = (d = new Date()) => d.toLocaleDateString('en-CA', { timeZone: C.ZONA });
   const addDays = (s, n) => { const d = new Date(s + 'T12:00:00'); d.setDate(d.getDate() + n); return ymd(d); };
-  const dayStart = s => new Date(s + 'T00:00:00').toISOString();
+  // El día empieza a medianoche de México (UTC-6 todo el año), sin importar la zona del aparato
+  const dayStart = s => new Date(s + 'T00:00:00-06:00').toISOString();
   const fmtDay = s => new Date(s + 'T12:00:00').toLocaleDateString('es-MX', { weekday: 'short', day: 'numeric', month: 'short' });
   const fmtTime = t => { if (!t) return ''; const [h, m] = t.split(':').map(Number); return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')}${h < 12 ? ' am' : ' pm'}`; };
   const fmtStamp = iso => new Date(iso).toLocaleString('es-MX', { timeZone: C.ZONA, day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
-  const telMx = t => { const d = String(t || '').replace(/\D/g, ''); return d.length === 10 ? '52' + d : d; };
+  const telMx = t => { const d = String(t || '').replace(/\D/g, ''); return d.length >= 10 ? '52' + d.slice(-10) : d; };
+  // Supabase entrega máximo 1000 filas por consulta: aquí se piden por partes para que ningún total salga incompleto
+  const todas = async (consulta, tope = 50000) => {
+    const filas = [];
+    for (let i = 0; i < tope; i += 1000) {
+      const { data, error } = await consulta().range(i, i + 999);
+      if (error) return { data: null, error };
+      filas.push(...data);
+      if (data.length < 1000) break;
+    }
+    return { data: filas, error: null };
+  };
+  const faltaFuncion = e => e?.code === 'PGRST202' || /could not find the function/i.test(e?.message || '');
   const TIPOS = { carro: 'Carro', camioneta: 'Camioneta', familiar: 'Familiar grande', moto: 'Moto', otro: 'Otro' };
   const PAGOS = { efectivo: 'Efectivo', tarjeta: 'Tarjeta', transferencia: 'Transferencia' };
   const ESTADOS = { pendiente: 'Pendiente', confirmada: 'Confirmada', atendida: 'Atendida', cancelada: 'Cancelada', no_vino: 'No vino' };
@@ -48,7 +61,7 @@
       requestAnimationFrame(step);
     });
   };
-  const S = { me: null, isAdmin: false, servicios: [], empleados: [], view: 'hoy', arg: undefined };
+  const S = { me: null, isAdmin: false, servicios: [], empleados: [], ajustes: null, view: 'hoy', arg: undefined };
   let main = $('#main');
   const servName = id => S.servicios.find(s => s.id === id)?.nombre || '—';
   const empName = id => S.empleados.find(e => e.id === id)?.nombre || '—';
@@ -108,10 +121,10 @@
       input.value = b.dataset.value; input.dispatchEvent(new Event('change', { bubbles: true }));
     });
   });
-  const servOptions = (sel, onlyActive = true) => S.servicios.filter(s => !onlyActive || s.activo)
+  const servOptions = (sel, onlyActive = true) => S.servicios.filter(s => !onlyActive || s.activo || s.id === sel)
     .map(s => `<option value="${s.id}" ${s.id === sel ? 'selected' : ''}>${esc(s.nombre)}</option>`).join('');
   const empOptions = (sel, withNone = false) => (withNone ? '<option value="">— Sin asignar —</option>' : '') +
-    S.empleados.filter(e => e.activo).map(e => `<option value="${e.id}" ${e.id === sel ? 'selected' : ''}>${esc(e.nombre)}</option>`).join('');
+    S.empleados.filter(e => e.activo || e.id === sel).map(e => `<option value="${e.id}" ${e.id === sel ? 'selected' : ''}>${esc(e.nombre)}</option>`).join('');
 
   // Hoja modal
   const sheet = (title, html) => {
@@ -128,6 +141,12 @@
     sfx.open();
     el.addEventListener('click', e => { if (e.target === el || e.target.closest('[data-close]')) close(); });
     document.addEventListener('keydown', onKey);
+    // Un doble toque en Guardar no debe registrar dos veces
+    let enviado = 0;
+    el.addEventListener('submit', e => {
+      if (Date.now() - enviado < 1200) { e.preventDefault(); e.stopImmediatePropagation(); return; }
+      enviado = Date.now();
+    }, true);
     document.body.appendChild(el);
     wireChips(el);
     setTimeout(() => $('input, select, textarea', el)?.focus(), 50);
@@ -202,7 +221,7 @@
   };
 
   $$('[data-action=logout]').forEach(b => b.addEventListener('click', async () => {
-    await db.auth.signOut(); S.me = null; document.body.classList.remove('is-admin'); show('auth');
+    await db.auth.signOut(); S.me = null; pendPrev = null; main.innerHTML = ''; document.body.classList.remove('is-admin'); show('auth');
   }));
 
   let booting = false;
@@ -408,7 +427,7 @@
       o.start(t + i * .18); o.stop(t + i * .18 + .17); });
   } catch (e) { /* sin sonido */ } };
   async function vigilarCitas() {
-    if (!S.me || document.hidden && pendPrev) return;
+    if (!S.me) return;   // también avisa con la pestaña en segundo plano
     const { data, error } = await db.from('citas').select('id,cliente_nombre,fecha,hora').eq('estado', 'pendiente').gte('fecha', ymd()).limit(200);
     if (error) return;
     const n = data.length;
@@ -424,13 +443,22 @@
   document.addEventListener('visibilitychange', () => { if (!document.hidden) vigilarCitas(); });
 
   async function loadCatalogs() {
-    const [s, e] = await Promise.all([
+    const [s, e, a] = await Promise.all([
       db.from('servicios').select('*').order('orden'),
       db.from('empleados').select('*').order('nombre'),
+      db.from('ajustes').select('*').eq('id', 1).maybeSingle(),
     ]);
     if (s.error) throw s.error; if (e.error) throw e.error;
-    S.servicios = s.data; S.empleados = e.data;
+    S.servicios = s.data; S.empleados = e.data; if (a.data) S.ajustes = a.data;
   }
+  // Horario para los mensajes de WhatsApp: siempre el que está guardado en Ajustes / Mi página
+  const textoHorario = () => {
+    const a = S.ajustes; if (!a) return '';
+    const h = t => { const [x, m] = t.split(':'); return `${Number(x)}:${m}`; };
+    const sem = [1, 2, 3, 4, 5, 6].filter(d => a.dias_abierto.includes(d)), seguidos = sem.every((d, i) => !i || d === sem[i - 1] + 1);
+    const quien = sem.length > 1 && seguidos ? `${DIAS[sem[0]]} a ${DIAS[sem[sem.length - 1]].toLowerCase()}` : sem.map(d => DIAS[d]).join(', ');
+    return ' ' + [sem.length && `${quien} ${h(a.hora_apertura)} a ${h(a.hora_cierre)}`, a.dias_abierto.includes(0) && `Domingo ${h(a.hora_apertura)} a ${h(a.cierre_domingo)}`].filter(Boolean).join('. ') + '.';
+  };
   // Ojo: dentro de este aviso no se puede llamar a Supabase directo (se traba la sesión);
   // por eso se manda con setTimeout, para que corra cuando el aviso ya terminó.
   db.auth.onAuthStateChange((ev) => {
@@ -445,6 +473,7 @@
   // Navegación
   // =========================================================
   const VIEWS = {};
+  const VIEJA = new Error('Vista anterior');
   const ADMIN_ONLY = ['reportes', 'empleados', 'ajustes', 'caja', 'pagina'];
   function go(view, arg) {
     if (!VIEWS[view] || (ADMIN_ONLY.includes(view) && !S.isAdmin)) view = 'hoy';
@@ -453,13 +482,21 @@
     $$('.tabs [data-view], .topnav [data-view]').forEach(b => b.classList.toggle('is-active', b.dataset.view === view));
     marcarArea(view);
     // Contenedor nuevo en cada vista: así no se acumulan los eventos de vistas anteriores
+    // Si la vista anterior todavía estaba cargando, se detiene al querer pintar (no se encima en la nueva)
+    Object.defineProperty(main, 'innerHTML', { set() { throw VIEJA; } });
     const fresh = main.cloneNode(false); main.replaceWith(fresh); main = fresh;
     main.innerHTML = '<div class="skel" aria-label="Cargando…" role="status"><i></i><i></i><i></i><i></i></div>';
     window.scrollTo(0, 0);
-    VIEWS[view](arg).then(() => {
+    VIEWS[view](arg, fresh).then(() => {
+      if (fresh !== main) return;
       countUp(main);
       if (S.despues) { const d = S.despues; S.despues = null; $(d, main)?.click(); } else guiaAuto(view);
-    }).catch(fail);
+    }).catch(err => {
+      if (fresh !== main || err === VIEJA) return;
+      fail(err); S.despues = null;
+      fresh.innerHTML = '<section class="card"><p class="empty">No se pudo cargar esta sección.</p><button type="button" class="btn btn--block">Reintentar</button></section>';
+      $('button', fresh).addEventListener('click', () => go(view, arg));
+    });
   }
   $$('.tabs [data-view], .topnav [data-view]').forEach(b => b.addEventListener('click', () => go(b.dataset.view)));
   // Áreas arriba (como el diseño de referencia): cada una abre su primera sección
@@ -679,6 +716,7 @@
     const acts = [];
     if (c.estado === 'pendiente') acts.push(['confirmar', 'Confirmar']);
     if (['pendiente', 'confirmada'].includes(c.estado)) acts.push(['atender', 'Atender'], ['no_vino', 'No vino'], ['cancelar', 'Cancelar']);
+    if (['cancelada', 'no_vino'].includes(c.estado) && c.fecha >= ymd()) acts.push(['reactivar', 'Reactivar']);
     return `<li class="item" data-cita="${c.id}">
       <span class="item__time">${c._conFecha ? `<small class="muted" style="display:block;font-size:.72rem;font-weight:600">${fmtDay(c.fecha)}</small>` : ''}${fmtTime(c.hora)}</span>
       <div class="item__main"><strong>${esc(c.cliente_nombre)}</strong>
@@ -697,7 +735,7 @@
     const c = list.find(x => x.id === id); if (!c) return;
     const act = btn.dataset.act;
     if (act === 'atender') { go('registrar', { cita: c }); return; }
-    const estado = { confirmar: 'confirmada', no_vino: 'no_vino', cancelar: 'cancelada' }[act];
+    const estado = { confirmar: 'confirmada', no_vino: 'no_vino', cancelar: 'cancelada', reactivar: 'confirmada' }[act];
     const run = async () => {
       const { error } = await db.from('citas').update({ estado }).eq('id', id);
       if (error) return fail(error);
@@ -707,26 +745,26 @@
       }
       toast(ESTADOS[estado]); refresh();
     };
-    act === 'confirmar' ? run() : confirmTwice(btn, run);
+    ['confirmar', 'reactivar'].includes(act) ? run() : confirmTwice(btn, run);
   });
 
   // =========================================================
   // HOY
   // =========================================================
-  VIEWS.hoy = async () => {
+  VIEWS.hoy = async (_arg, main) => {
     const hoy = ymd(), ayer = addDays(hoy, -1), d7 = addDays(hoy, -6);
     const [y, m] = hoy.split('-').map(Number);
-    const mesIni = `${y}-${String(m).padStart(2, '0')}-01`, mesAntIni = ymd(new Date(y, m - 2, 1));
+    const mesIni = `${y}-${String(m).padStart(2, '0')}-01`, mesAntIni = ymd(new Date(y, m - 2, 1, 12));
     const desde = mesAntIni < d7 ? mesAntIni : d7;
     const [ci, la, ho, rec, ve, ga] = await Promise.all([
       db.from('citas').select('*, servicios(nombre)').eq('fecha', hoy).order('hora'),
-      db.from('lavados').select('*').gte('fecha', dayStart(desde)).order('fecha', { ascending: false }).limit(20000),
+      todas(() => db.from('lavados').select('id,fecha,monto,forma_pago,servicio_id,tipo_vehiculo,placas,vehiculo,empleado_id').gte('fecha', dayStart(desde)).order('fecha', { ascending: false }).order('id')),
       db.from('horarios').select('*').eq('empleado_id', S.me.id).eq('dia_semana', new Date(hoy + 'T12:00:00').getDay()).maybeSingle(),
       db.from('recordatorios').select('proximo,ultimo_aviso').eq('activo', true).lte('proximo', hoy),
-      db.from('ventas').select('*, productos(nombre)').gte('fecha', dayStart(desde)).order('fecha', { ascending: false }).limit(20000),
-      S.isAdmin ? db.from('gastos').select('fecha,monto').gte('fecha', dayStart(d7)).limit(5000) : Promise.resolve({ data: [] }),
+      todas(() => db.from('ventas').select('*, productos(nombre)').gte('fecha', dayStart(desde)).order('fecha', { ascending: false }).order('id')),
+      S.isAdmin ? todas(() => db.from('gastos').select('id,fecha,monto').gte('fecha', dayStart(d7)).order('id')) : Promise.resolve({ data: [] }),
     ]);
-    if (ci.error) throw ci.error; if (la.error) throw la.error;
+    for (const r of [ci, la, ve, ga]) if (r.error) throw r.error;   // mejor avisar que mostrar un total incompleto
     const citas = ci.data, L = la.data, V = ve.data || [], G = ga.data || [];
     const dia = iso => ymd(new Date(iso));
     const sum = (rows, k) => rows.reduce((s, r) => s + Number(r[k]), 0);
@@ -858,6 +896,13 @@
   const normPlaca = s => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
   const placaOk = p => /^[A-Z0-9]{4,10}$/.test(p);
   const faltaPlacasSql = e => /fotos|danos|entregad|autos_en_local|entregar_lavado|bucket|not found|schema cache|does not exist/i.test(e?.message || '');
+  // Historial de una placa con las visitas de todo el equipo (el dinero de otros solo lo ve el administrador)
+  const buscarPlacas = async (placa, exacta) => {
+    const r = await db.rpc('buscar_placas', { p_placa: placa, p_exacta: exacta });
+    if (!r.error || !faltaFuncion(r.error)) return r;
+    const q = db.from('lavados').select('*');   // mientras no se corra supabase/coherencia.sql
+    return (exacta ? q.eq('placas', placa) : q.ilike('placas', `%${placa}%`)).order('fecha', { ascending: false }).limit(300);
+  };
   const SQL_PLACAS = 'Falta correr supabase/placas.sql en Supabase';
   const DANOS = ['Sin daños', 'Rayones', 'Golpe', 'Vidrio estrellado', 'Rin raspado', 'Faro roto', 'Pintura dañada'];
   const MAX_FOTOS = 6;
@@ -909,14 +954,14 @@
     });
   };
 
-  VIEWS.placas = async (q = '') => {
+  VIEWS.placas = async (q = '', main) => {
     q = normPlaca(q);
     const loc = await db.rpc('autos_en_local');
     if (loc.error && !faltaPlacasSql(loc.error)) throw loc.error;
     const sinSql = !!loc.error, autos = loc.data || [];
     let res = [];
     if (q) {
-      const r = await db.from('lavados').select('*').ilike('placas', `%${q}%`).order('fecha', { ascending: false }).limit(300);
+      const r = await buscarPlacas(q, false);
       if (r.error) throw r.error; res = r.data;
     }
     const map = await ligasFotos([...autos, ...res].flatMap(l => l.fotos || []));
@@ -945,13 +990,13 @@
           <button class="btn" type="submit">Buscar</button></form>
         <div id="plRes">${!q ? '<p class="muted" style="margin:12px 0 0">Escribe la placa completa o una parte. Verás cada visita: fotos, daños, quién lo recibió, lo lavó y lo entregó, y cuánto pagó.</p>'
           : !res.length ? `<p class="empty">No hay lavados con placas parecidas a “${esc(q)}”.</p>`
-          : exacta.map(p => { const v = grupos[p], u = v[0], total = v.reduce((s, l) => s + Number(l.monto), 0);
+          : exacta.map(p => { const v = grupos[p], u = v[0], total = v.some(l => l.monto == null) ? '' : ' · ' + money(v.reduce((s, l) => s + Number(l.monto), 0));
             return `<div class="placa-res">
               <div class="placa-res__head"><span class="placa placa--big">${esc(p)}</span>
                 <div><strong>${esc(u.vehiculo || TIPOS[u.tipo_vehiculo] || '')}</strong>
-                  <small class="muted">${v.length} ${v.length === 1 ? 'visita' : 'visitas'} · ${money(total)}${u.cliente_nombre ? ' · ' + esc(u.cliente_nombre) : ''}${u.cliente_telefono ? ' · ' + esc(u.cliente_telefono) : ''}</small></div></div>
+                  <small class="muted">${v.length} ${v.length === 1 ? 'visita' : 'visitas'}${total}${u.cliente_nombre ? ' · ' + esc(u.cliente_nombre) : ''}${u.cliente_telefono ? ' · ' + esc(u.cliente_telefono) : ''}</small></div></div>
               <ol class="visitas">${v.map(l => `<li>
-                <div class="visita__top"><strong>${fmtStamp(l.fecha)}</strong><span>${money(l.monto)} · ${PAGOS[l.forma_pago]}</span></div>
+                <div class="visita__top"><strong>${fmtStamp(l.fecha)}</strong><span>${l.monto == null ? '' : `${money(l.monto)} · ${PAGOS[l.forma_pago]}`}</span></div>
                 <p>${esc(servName(l.servicio_id))} · lo lavó ${esc(empName(l.empleado_id))}${l.registrado_por ? ' · lo recibió ' + esc(quienEntrego(l.registrado_por)) : ''}</p>
                 <p class="muted">${l.entregado ? `Entrada ${horaCorta(l.fecha)} → entregado ${horaCorta(l.entregado)}${l.entregado_por ? ' por ' + esc(quienEntrego(l.entregado_por)) : ''}` : 'entregado' in l ? '<b class="txt-acc">Sigue en el local</b>' : ''}</p>
                 ${textoDanos(l)}${l.notas ? `<p class="muted">📝 ${esc(l.notas)}</p>` : ''}${miniaturas(l.fotos, map)}</li>`).join('')}</ol></div>`; }).join('')}</div>
@@ -970,7 +1015,7 @@
   // =========================================================
   // REGISTRAR LAVADO
   // =========================================================
-  VIEWS.registrar = async (arg = {}) => {
+  VIEWS.registrar = async (arg = {}, main) => {
     const c = arg.cita;
     const guess = c?.servicio_id || S.servicios.find(s => s.activo)?.id;
     main.innerHTML = `
@@ -993,7 +1038,7 @@
         <label class="field"><span>Servicio</span><select name="servicio_id" required>${servOptions(guess)}</select></label>
         <div class="grid2">
           <label class="field"><span>Cobrado ($)</span><input name="monto" type="number" inputmode="decimal" min="0" step="1" required></label>
-          <label class="field"><span>Lo lavó</span><select name="empleado_id">${empOptions(S.me.id)}</select></label>
+          <label class="field"><span>Lo lavó</span><select name="empleado_id">${empOptions(c?.empleado_id || S.me.id)}</select></label>
         </div>
         <label class="field"><span>Forma de pago</span></label>${chips('forma_pago', PAGOS, 'efectivo')}
         <div class="grid2">
@@ -1019,7 +1064,7 @@
       clearTimeout(histT); histT = setTimeout(async () => {
         const p = normPlaca(f.placas.value), box = $('#placaHist');
         if (!placaOk(p)) { box.hidden = true; return; }
-        const { data } = await db.from('lavados').select('*').eq('placas', p).order('fecha', { ascending: false }).limit(50);
+        const { data } = await buscarPlacas(p, true);
         if (normPlaca(f.placas.value) !== p) return;
         if (!data?.length) { box.hidden = false; box.innerHTML = '🆕 Primera vez que viene este auto.'; return; }
         const u = data[0], conDanos = data.find(l => l.danos && l.danos !== 'Sin daños');
@@ -1079,7 +1124,7 @@
         tipo_vehiculo: f.tipo_vehiculo.value, servicio_id: Number(f.servicio_id.value), monto: Number(f.monto.value),
         forma_pago: f.forma_pago.value, empleado_id: f.empleado_id.value || null,
         placas: placa, vehiculo: f.vehiculo.value.trim() || null,
-        cliente_nombre: f.cliente_nombre.value.trim() || null, cliente_telefono: tel.length >= 7 ? tel : null,
+        cliente_nombre: f.cliente_nombre.value.trim() || null, cliente_telefono: tel.length >= 7 ? tel.slice(-10) : null,
         notas: f.notas.value.trim() || null, cita_id: c?.id || null,
       };
       const subidas = [];
@@ -1100,7 +1145,10 @@
         return fail(faltaPlacasSql(error) ? new Error(SQL_PLACAS) : error);
       }
       fotos.forEach(x => URL.revokeObjectURL(x.url));
-      if (c) await db.from('citas').update({ estado: 'atendida' }).eq('id', c.id);
+      if (c) {   // la base ya la cierra sola; esto cubre si falta correr supabase/coherencia.sql
+        const r = await db.from('citas').update({ estado: 'atendida' }).eq('id', c.id);
+        if (r.error) fail(r.error);
+      }
       if (f.recordar.value) {
         if (tel.length < 10) toast('Lavado guardado, pero sin teléfono a 10 dígitos no se puede anotar el recordatorio', 'error');
         else {
@@ -1116,12 +1164,14 @@
   // =========================================================
   // CITAS
   // =========================================================
-  VIEWS.citas = async (fecha = ymd()) => {
-    const [dia, pen] = await Promise.all([
+  VIEWS.citas = async (fecha = ymd(), main) => {
+    const [dia, pen, vie] = await Promise.all([
       db.from('citas').select('*, servicios(nombre)').eq('fecha', fecha).order('hora'),
       db.from('citas').select('*, servicios(nombre)').eq('estado', 'pendiente').gte('fecha', ymd()).order('fecha').order('hora').limit(100),
+      db.from('citas').select('*, servicios(nombre)').in('estado', ['pendiente', 'confirmada']).lt('fecha', ymd()).order('fecha', { ascending: false }).limit(50),
     ]);
-    if (dia.error) throw dia.error; if (pen.error) throw pen.error;
+    for (const r of [dia, pen, vie]) if (r.error) throw r.error;
+    const viejas = vie.data.map(c => ({ ...c, _conFecha: true }));
     const data = dia.data, pendientes = pen.data.map(c => ({ ...c, _conFecha: true }));
     main.innerHTML = `
       <div class="view-head"><h1>Citas</h1><button class="btn btn--sm" type="button" id="nuevaCita">+ Nueva cita</button></div>
@@ -1135,12 +1185,15 @@
         <button class="btn btn--sm btn--glass" type="button" data-shift="0">Hoy</button>
       </div>
       <section class="card"><h2>${fmtDay(fecha)} · ${data.filter(c => !['cancelada'].includes(c.estado)).length} citas</h2>
-        ${data.length ? `<ul class="list" id="citasList">${data.map(citaItem).join('')}</ul>` : '<p class="empty">Sin citas este día.</p>'}</section>`;
+        ${data.length ? `<ul class="list" id="citasList">${data.map(citaItem).join('')}</ul>` : '<p class="empty">Sin citas este día.</p>'}</section>
+      ${viejas.length ? `<section class="card"><h2>Quedaron sin cerrar</h2><p class="muted" style="margin-top:0">Citas de días pasados. Marca si vino o no, para que los reportes salgan bien.</p>
+        <ul class="list" id="viejasList">${viejas.map(citaItem).join('')}</ul></section>` : ''}`;
     $$('[data-shift]', main).forEach(b => b.addEventListener('click', () => go('citas', b.dataset.shift === '0' ? ymd() : addDays(fecha, Number(b.dataset.shift)))));
     $('.datebar input', main).addEventListener('change', e => e.target.value && go('citas', e.target.value));
     const l = $('#citasList'); if (l) wireCitas(l, data, () => go('citas', fecha));
     const pl = $('#penList'); if (pl) wireCitas(pl, pendientes, () => go('citas', fecha));
-    $('#nuevaCita').addEventListener('click', () => nuevaCita(fecha));
+    const vl = $('#viejasList'); if (vl) wireCitas(vl, viejas, () => go('citas', fecha));
+    $('#nuevaCita').addEventListener('click', () => nuevaCita(fecha < ymd() ? ymd() : fecha));
   };
   const nuevaCita = fecha => {
     const { el, close } = sheet('Nueva cita', `<form>
@@ -1148,16 +1201,24 @@
       <label class="field"><span>WhatsApp</span><input name="cliente_telefono" type="tel" required inputmode="tel" maxlength="20"></label></div>
       ${chips('tipo_vehiculo', TIPOS, 'carro')}
       <label class="field"><span>Servicio</span><select name="servicio_id">${servOptions()}</select></label>
-      <div class="grid2"><label class="field"><span>Fecha</span><input name="fecha" type="date" required value="${fecha}"></label>
+      <div class="grid2"><label class="field"><span>Fecha</span><input name="fecha" type="date" required min="${ymd()}" value="${fecha}"></label>
       <label class="field"><span>Hora</span><input name="hora" type="time" required step="900" value="10:00"></label></div>
       <div class="grid2"><label class="field"><span>Vehículo</span><input name="vehiculo" maxlength="80"></label>
       <label class="field"><span>Asignar a</span><select name="empleado_id">${empOptions('', true)}</select></label></div>
       <label class="field"><span>Notas</span><textarea name="notas" rows="2" maxlength="500"></textarea></label>
       <button class="btn btn--block">Guardar cita</button></form>`);
+    $('form', el).addEventListener('change', e => { if (['fecha', 'hora'].includes(e.target.name)) delete e.currentTarget.dataset.ok; });
     $('form', el).addEventListener('submit', async e => {
       e.preventDefault(); const f = e.target;
-      const tel = f.cliente_telefono.value.replace(/\D/g, '');
+      const tel = f.cliente_telefono.value.replace(/\D/g, '').slice(-10);
       if (tel.length < 10) { toast('El teléfono debe tener 10 dígitos', 'error'); return; }
+      // Mismo cupo y horario que ve el cliente en la página; el personal puede insistir
+      if (!f.dataset.ok) {
+        const { data: hs } = await db.rpc('horarios_disponibles', { p_fecha: f.fecha.value });
+        const slot = hs?.find(x => x.hora.slice(0, 2) === f.hora.value.slice(0, 2));
+        const aviso = !hs ? '' : !slot ? 'Esa hora ya pasó o está fuera del horario de citas' : slot.libres < 1 ? 'Esa hora ya está llena' : '';
+        if (aviso) { f.dataset.ok = '1'; toast(`${aviso}. Toca Guardar otra vez si la quieres apartar de todos modos.`, 'error'); return; }
+      }
       const { error } = await db.from('citas').insert({
         origen: 'interno', estado: 'confirmada', cliente_nombre: f.cliente_nombre.value.trim(), cliente_telefono: tel,
         tipo_vehiculo: f.tipo_vehiculo.value, servicio_id: Number(f.servicio_id.value), fecha: f.fecha.value, hora: f.hora.value,
@@ -1171,10 +1232,10 @@
   // =========================================================
   // CLIENTES: recordatorios de lavado y comentarios (QR del local)
   // =========================================================
-  VIEWS.clientes = async () => {
+  VIEWS.clientes = async (_arg, main) => {
     const hoy = ymd();
     const [r, cm] = await Promise.all([
-      db.from('recordatorios').select('*').eq('activo', true).order('proximo').limit(1000),
+      todas(() => db.from('recordatorios').select('*').eq('activo', true).order('proximo').order('id')),
       db.from('comentarios').select('*').order('creado', { ascending: false }).limit(200),
     ]);
     if (r.error) throw r.error; if (cm.error) throw cm.error;
@@ -1182,6 +1243,7 @@
     const toca = recs.filter(tocaAvisar);
     const avisados = recs.filter(x => x.proximo <= hoy && !tocaAvisar(x));
     const pronto = recs.filter(x => x.proximo > hoy && x.proximo <= addDays(hoy, 7));
+    const despues = recs.filter(x => x.proximo > addDays(hoy, 7));
     const calif = coms.filter(x => x.calificacion);
     const prom = calif.length ? (calif.reduce((s, x) => s + x.calificacion, 0) / calif.length).toFixed(1) : '—';
     const sinLeer = coms.filter(x => !x.leido).length;
@@ -1212,7 +1274,8 @@
         <p class="muted" style="margin-top:0">“Enviar recordatorio” abre WhatsApp con el mensaje listo; solo dale enviar.</p>
         ${lista(toca, 'Nadie por recordar hoy.')}</section>
       ${avisados.length ? `<section class="card"><h2>Avisados, esperando que vengan</h2>${lista(avisados, '')}</section>` : ''}
-      <section class="card"><h2>Próximos 7 días</h2>${lista(pronto, 'Nadie en los próximos días.')}</section>
+      <section class="card"><h2>Próximos 7 días</h2>${lista(pronto, 'Nadie en los próximos días.')}
+        ${despues.length ? `<details class="regs"><summary>Ver ${despues.length} más adelante</summary>${lista(despues, '')}</details>` : ''}</section>
       <section class="card"><h2>Comentarios${sinLeer ? ` · ${sinLeer} nuevos` : ''}</h2>
         ${coms.length ? `<ul class="list">${coms.map(x => `<li class="item" data-c="${x.id}">
           <span class="item__time">${x.calificacion ? starsHtml(x.calificacion) : '—'}</span>
@@ -1232,7 +1295,7 @@
         const x = recs.find(y => y.id === Number(b.closest('[data-r]').dataset.r)); if (!x) return;
         const upd = async (v, msg) => { const { error } = await db.from('recordatorios').update(v).eq('id', x.id); if (error) return fail(error); toast(msg); go('clientes'); };
         if (b.dataset.ract === 'avisar') {
-          const txt = `Hola ${x.cliente_nombre.split(' ')[0]}, te saludamos de 825 AutoSpa 🚗. Ya toca el lavado de tu ${x.vehiculo || 'auto'} (el último fue el ${fmtDay(x.ultimo_lavado)}). ¿Te apartamos un lugar? Agenda aquí: ${SITE}agendar.html o respóndenos este mensaje. Lunes a sábado 8:00 a 18:00, domingo 8:00 a 15:00.`;
+          const txt = `Hola ${x.cliente_nombre.split(' ')[0]}, te saludamos de 825 AutoSpa 🚗. Ya toca el lavado de tu ${x.vehiculo || 'auto'} (el último fue el ${fmtDay(x.ultimo_lavado)}). ¿Te apartamos un lugar? Agenda aquí: ${SITE}agendar.html o respóndenos este mensaje.${textoHorario()}`;
           window.open(`https://wa.me/${telMx(x.cliente_telefono)}?text=${encodeURIComponent(txt)}`, '_blank', 'noopener');
           upd({ ultimo_aviso: new Date().toISOString() }, 'Marcado como avisado');
         } else if (b.dataset.ract === 'vino') upd({ ultimo_lavado: hoy, ultimo_aviso: null }, 'Listo: vuelve a contar desde hoy');
@@ -1267,12 +1330,14 @@
   // =========================================================
   // HISTORIAL
   // =========================================================
-  VIEWS.historial = async (q = {}) => {
+  VIEWS.historial = async (q = {}, main) => {
     const hasta = q.hasta || ymd(), desde = q.desde || addDays(hasta, -6);
-    let query = db.from('lavados').select('*').gte('fecha', dayStart(desde)).lt('fecha', dayStart(addDays(hasta, 1))).order('fecha', { ascending: false }).limit(2000);
-    if (q.empleado) query = query.eq('empleado_id', q.empleado);
-    if (q.servicio) query = query.eq('servicio_id', q.servicio);
-    const { data, error } = await query;
+    const { data, error } = await todas(() => {
+      let query = db.from('lavados').select('*').gte('fecha', dayStart(desde)).lt('fecha', dayStart(addDays(hasta, 1)));
+      if (q.empleado) query = query.eq('empleado_id', q.empleado);
+      if (q.servicio) query = query.eq('servicio_id', q.servicio);
+      return query.order('fecha', { ascending: false }).order('id');
+    });
     if (error) throw error;
     const total = data.reduce((s, l) => s + Number(l.monto), 0);
     main.innerHTML = `
@@ -1295,7 +1360,10 @@
       const pl = e.target.closest('[data-placa]'); if (pl) { go('placas', pl.dataset.placa); return; }
       const b = e.target.closest('[data-del]'); if (!b) return;
       const id = Number(b.closest('tr').dataset.id);
-      confirmTwice(b, async () => { const { error } = await db.from('lavados').delete().eq('id', id); if (error) return fail(error); toast('Lavado borrado'); go('historial', q); });
+      confirmTwice(b, async () => { const { error } = await db.from('lavados').delete().eq('id', id); if (error) return fail(error);
+        const fotos = data.find(l => l.id === id)?.fotos || [];   // sus fotos ya no sirven: se borran también
+        if (fotos.length) db.storage.from('autos').remove(fotos).catch(() => {});
+        toast('Lavado borrado'); go('historial', q); });
     });
     $('#csv')?.addEventListener('click', () => downloadCsv(`lavados_${desde}_a_${hasta}.csv`, [
       ['Entrada', 'Entregado', 'Servicio', 'Tipo', 'Placas', 'Vehículo', 'Cliente', 'Teléfono', 'Lavó', 'Forma de pago', 'Monto', 'Daños al llegar', 'Fotos', 'Notas'],
@@ -1307,7 +1375,7 @@
   // VENTAS de productos
   // =========================================================
   const loadProductos = async () => { const { data, error } = await db.from('productos').select('*').order('nombre'); if (error) throw error; return data; };
-  VIEWS.ventas = async () => {
+  VIEWS.ventas = async (_arg, main) => {
     const hoy = ymd();
     const [prods, vs] = await Promise.all([
       loadProductos(),
@@ -1340,8 +1408,8 @@
       wireChips(f);
       const sel = () => activos.find(p => p.id === Number(f.producto_id.value));
       const calc = () => { $('#vt').textContent = money((Number(f.cantidad.value) || 0) * (Number(f.precio.value) || 0)); };
-      const pick = () => { f.precio.value = sel()?.precio ?? ''; calc(); };
-      f.producto_id.addEventListener('change', pick); f.cantidad.addEventListener('input', calc); f.precio.addEventListener('input', calc); pick();
+      const pick = () => { delete f.dataset.ok; f.precio.value = sel()?.precio ?? ''; calc(); };
+      f.producto_id.addEventListener('change', pick); f.cantidad.addEventListener('input', () => { delete f.dataset.ok; calc(); }); f.precio.addEventListener('input', calc); pick();
       f.addEventListener('submit', async e => {
         e.preventDefault();
         const p = sel(), cant = Number(f.cantidad.value);
@@ -1364,7 +1432,7 @@
   // INVENTARIO: productos a la venta e insumos
   // =========================================================
   const num = n => Number(n).toLocaleString('es-MX', { maximumFractionDigits: 2 });
-  VIEWS.inventario = async (tab = 'productos') => {
+  VIEWS.inventario = async (tab = 'productos', main) => {
     const [prods, ins, mov] = await Promise.all([
       loadProductos(),
       db.from('insumos').select('*').order('nombre'),
@@ -1414,6 +1482,8 @@
         const row = isP ? { nombre: f.nombre.value.trim(), precio: Number(f.precio.value), costo: n(f.costo.value), stock: Math.round(Number(f.stock.value)), stock_minimo: Number(f.stock_minimo.value) }
                         : { nombre: f.nombre.value.trim(), unidad: f.unidad.value.trim(), costo_unit: n(f.costo_unit.value), stock: Number(f.stock.value), stock_minimo: Number(f.stock_minimo.value) };
         if (x.id) row.activo = f.activo.checked;
+        // Si no se tocó la existencia, no se manda: pudo venderse o usarse algo mientras estaba abierto
+        if (x.id && Number(f.stock.value) === Number(x.stock)) delete row.stock;
         const q = x.id ? db.from(kind).update(row).eq('id', x.id) : db.from(kind).insert(row);
         const { error } = await q; if (error) return fail(error);
         close(); toast('Guardado'); go('inventario', kind);
@@ -1435,8 +1505,8 @@
         const { error } = await db.from('insumos_mov').insert({ insumo_id: i.id, tipo, cantidad: cant, costo_total: costo, notas: f.notas.value.trim() || null });
         if (error) return fail(error);
         if (tipo === 'entrada' && costo) {
-          await db.from('insumos').update({ costo_unit: Math.round(costo / cant * 100) / 100 }).eq('id', i.id);
-          if (f.gasto.checked) { const g = await db.from('gastos').insert({ concepto: `Compra: ${i.nombre} (${num(cant)} ${i.unidad})`, categoria: 'insumos', monto: costo }); if (g.error) fail(g.error); }
+          const u = await db.from('insumos').update({ costo_unit: Math.round(costo / cant * 100) / 100 }).eq('id', i.id); if (u.error) fail(u.error);
+          if (f.gasto.checked) { const g = await db.from('gastos').insert({ concepto: `Compra: ${i.nombre} (${num(cant)} ${i.unidad})`, categoria: 'insumos', monto: costo }); if (g.error) { close(); go('inventario', 'insumos'); return toast('La compra se guardó, pero el gasto no. Anótalo en Caja.', 'error'); } }
         }
         close(); toast('Guardado'); go('inventario', 'insumos');
       });
@@ -1454,12 +1524,16 @@
   // CAJA (admin): entradas del día, gastos y corte de caja
   // =========================================================
   const CATEGORIAS = { insumos: 'Insumos', sueldos: 'Sueldos', servicios: 'Luz, agua, gas', renta: 'Renta', otro: 'Otro' };
-  VIEWS.caja = async (fecha = ymd()) => {
+  VIEWS.caja = async (fecha = ymd(), main) => {
     const d0 = dayStart(fecha), d1 = dayStart(addDays(fecha, 1));
-    const [la, ve, ga, co, hist] = await Promise.all([
-      db.from('lavados').select('monto,forma_pago').gte('fecha', d0).lt('fecha', d1).limit(5000),
-      db.from('ventas').select('total,forma_pago').gte('fecha', d0).lt('fecha', d1).limit(5000),
+    const movs = () => [
+      todas(() => db.from('lavados').select('id,monto,forma_pago').gte('fecha', d0).lt('fecha', d1).order('id')),
+      todas(() => db.from('ventas').select('id,total,forma_pago').gte('fecha', d0).lt('fecha', d1).order('id')),
       db.from('gastos').select('*').gte('fecha', d0).lt('fecha', d1).order('fecha'),
+    ];
+    const huella = (l, v, g) => JSON.stringify([l, v, g].map(r => r.data.map(x => [x.id, x.monto ?? x.total, x.forma_pago])));
+    const [la, ve, ga, co, hist] = await Promise.all([
+      ...movs(),
       db.from('cortes').select('*').eq('fecha', fecha).maybeSingle(),
       db.from('cortes').select('fecha,fondo_inicial,efectivo_contado,diferencia,lavados_total,ventas_total,gastos_total').order('fecha', { ascending: false }).limit(15),
     ]);
@@ -1470,12 +1544,16 @@
     const porPago = Object.keys(PAGOS).map(k => ({ k, lav: sumBy(L, 'monto', k), ven: sumBy(V, 'total', k), gas: sumBy(G, 'monto', k) }));
     const efe = porPago[0];   // efectivo
     const ayer = hist.data.find(h => h.fecha < fecha);
+    // ¿Se registró o borró algo después de cerrar? El corte guardado ya no cuadra con el día
+    const igual = (a, b) => Math.abs(Number(a) - Number(b)) < 0.005;
+    const movido = corte && !(igual(corte.lavados_total, tot.lav) && igual(corte.ventas_total, tot.ven) && igual(corte.gastos_total, tot.gas)
+      && igual(corte.efectivo_esperado, Number(corte.fondo_inicial) + efe.lav + efe.ven - efe.gas));
     main.innerHTML = `
       <div class="view-head"><h1>Caja</h1></div>
       <div class="datebar">
         <button class="icon-btn" type="button" data-shift="-1" aria-label="Día anterior"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
-        <input type="date" value="${fecha}" aria-label="Fecha">
-        <button class="icon-btn" type="button" data-shift="1" aria-label="Día siguiente"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
+        <input type="date" value="${fecha}" max="${ymd()}" aria-label="Fecha">
+        <button class="icon-btn" type="button" data-shift="1" aria-label="Día siguiente" ${fecha >= ymd() ? 'disabled' : ''}><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
         <button class="btn btn--sm btn--glass" type="button" data-shift="0">Hoy</button>
       </div>
       <div class="tiles">
@@ -1497,6 +1575,7 @@
 
       <section class="card" id="corte"><h2>Corte de caja</h2>
         ${corte ? `
+          ${movido ? `<p class="card card--alerta" id="movido" style="padding:12px 14px">⚠️ Hubo movimientos después de cerrar. Con lo registrado ahora debería haber <b>${money(Number(corte.fondo_inicial) + efe.lav + efe.ven - efe.gas)}</b> en efectivo. Toca “Rehacer corte” para que cuadre.</p>` : ''}
           <div class="tiles" style="margin-bottom:10px">
             <div class="tile"><small>Debía haber</small><strong>${money(corte.efectivo_esperado)}</strong></div>
             <div class="tile"><small>Se contó</small><strong>${money(corte.efectivo_contado)}</strong></div>
@@ -1535,12 +1614,19 @@
       cf.addEventListener('input', calc); calc();
       cf.addEventListener('submit', async e => {
         e.preventDefault();
+        // Si alguien registró algo mientras contabas, primero se actualizan los números
+        const btn = $('[type=submit]', cf); btn.disabled = true;
+        const [l2, v2, g2] = await Promise.all(movs());
+        const mal = l2.error || v2.error || g2.error;
+        if (mal) { btn.disabled = false; return fail(mal); }
+        if (huella(l2, v2, g2) !== huella(la, ve, ga)) { toast('Entraron movimientos nuevos mientras contabas. Revisa los números y cierra otra vez.', 'error'); return go('caja', fecha); }
         const { error } = await db.from('cortes').insert({
           fecha, fondo_inicial: Number(cf.fondo.value) || 0, lavados_total: tot.lav, ventas_total: tot.ven, gastos_total: tot.gas,
           tarjeta: porPago[1].lav + porPago[1].ven, transferencia: porPago[2].lav + porPago[2].ven,
           efectivo_esperado: esperado(), efectivo_contado: Number(cf.contado.value), notas: cf.notas.value.trim() || null,
         });
-        if (error) return fail(error);
+        btn.disabled = false;
+        if (error) { if (error.code === '23505') { toast('Este día ya tenía corte', 'error'); return go('caja', fecha); } return fail(error); }
         toast('Caja cerrada'); go('caja', fecha);
       });
     }
@@ -1561,7 +1647,7 @@
         <button class="btn btn--block">Guardar gasto</button></form>`);
       $('form', el).addEventListener('submit', async e => {
         e.preventDefault(); const f = e.target;
-        const fechaGasto = fecha === ymd() ? new Date().toISOString() : new Date(fecha + 'T12:00:00').toISOString();
+        const fechaGasto = fecha === ymd() ? new Date().toISOString() : new Date(fecha + 'T12:00:00-06:00').toISOString();
         const { error } = await db.from('gastos').insert({ concepto: f.concepto.value.trim(), monto: Number(f.monto.value), categoria: f.categoria.value, forma_pago: f.forma_pago.value, fecha: fechaGasto });
         if (error) return fail(error);
         close(); toast('Gasto guardado'); go('caja', fecha);
@@ -1578,18 +1664,18 @@
     if (preset === '7') return [addDays(hoy, -6), hoy];
     if (preset === '30') return [addDays(hoy, -29), hoy];
     if (preset === 'mes') return [`${y}-${String(m).padStart(2, '0')}-01`, hoy];
-    if (preset === 'mesant') { const a = new Date(y, m - 2, 1), b = new Date(y, m - 1, 0); return [ymd(a), ymd(b)]; }
+    if (preset === 'mesant') { const a = new Date(y, m - 2, 1, 12), b = new Date(y, m - 1, 0, 12); return [ymd(a), ymd(b)]; }
     return [d1 || addDays(hoy, -6), d2 || hoy];
   };
-  VIEWS.reportes = async (q = { preset: '7' }) => {
+  VIEWS.reportes = async (q = { preset: '7' }, main) => {
     const [desde, hasta] = rango(q.preset, q.desde, q.hasta);
     const [la, ci, ve, ga] = await Promise.all([
-      db.from('lavados').select('fecha,monto,forma_pago,servicio_id,empleado_id,tipo_vehiculo').gte('fecha', dayStart(desde)).lt('fecha', dayStart(addDays(hasta, 1))).limit(20000),
-      db.from('citas').select('origen,estado').gte('fecha', desde).lte('fecha', hasta).limit(20000),
-      db.from('ventas').select('total').gte('fecha', dayStart(desde)).lt('fecha', dayStart(addDays(hasta, 1))).limit(20000),
-      db.from('gastos').select('monto').gte('fecha', dayStart(desde)).lt('fecha', dayStart(addDays(hasta, 1))).limit(20000),
+      todas(() => db.from('lavados').select('id,fecha,monto,forma_pago,servicio_id,empleado_id,tipo_vehiculo').gte('fecha', dayStart(desde)).lt('fecha', dayStart(addDays(hasta, 1))).order('id')),
+      todas(() => db.from('citas').select('id,origen,estado').gte('fecha', desde).lte('fecha', hasta).order('id')),
+      todas(() => db.from('ventas').select('id,fecha,total,forma_pago').gte('fecha', dayStart(desde)).lt('fecha', dayStart(addDays(hasta, 1))).order('id')),
+      todas(() => db.from('gastos').select('id,monto').gte('fecha', dayStart(desde)).lt('fecha', dayStart(addDays(hasta, 1))).order('id')),
     ]);
-    if (la.error) throw la.error; if (ci.error) throw ci.error;
+    for (const r of [la, ci, ve, ga]) if (r.error) throw r.error;
     const vendido = (ve.data || []).reduce((s, v) => s + Number(v.total), 0), gastado = (ga.data || []).reduce((s, g) => s + Number(g.monto), 0);
     const L = la.data, total = L.reduce((s, l) => s + Number(l.monto), 0);
     const group = key => {
@@ -1602,17 +1688,23 @@
     const monthly = days.length > 62;
     const bucket = iso => { const d = ymd(new Date(iso)); return monthly ? d.slice(0, 7) : d; };
     const keys = monthly ? [...new Set(days.map(d => d.slice(0, 7)))] : days;
-    const perKey = new Map(keys.map(k => [k, { n: 0, sum: 0 }]));
-    L.forEach(l => { const g = perKey.get(bucket(l.fecha)); if (g) { g.n++; g.sum += Number(l.monto); } });
+    const perKey = new Map(keys.map(k => [k, { n: 0, lav: 0, ven: 0, sum: 0 }]));
+    L.forEach(l => { const g = perKey.get(bucket(l.fecha)); if (g) { g.n++; g.lav += Number(l.monto); g.sum += Number(l.monto); } });
+    ve.data.forEach(v => { const g = perKey.get(bucket(v.fecha)); if (g) { g.ven += Number(v.total); g.sum += Number(v.total); } });   // mismos ingresos que Resumen y Caja
     const points = keys.map(k => ({ k, ...perKey.get(k),
       label: monthly ? new Date(k + '-15T12:00:00').toLocaleDateString('es-MX', { month: 'short', year: '2-digit' }) : new Date(k + 'T12:00:00').toLocaleDateString('es-MX', { day: 'numeric', month: 'short' }) }));
     const web = ci.data.filter(c => c.origen === 'web').length, noVino = ci.data.filter(c => c.estado === 'no_vino').length;
-    const breakdown = (title, rows, name) => {
+    const breakdown = (title, rows, name, col = 'Autos') => {
+      const total = rows.reduce((s, [, g]) => s + g.sum, 0);
       const max = Math.max(1, ...rows.map(([, g]) => g.sum));
-      return `<section class="card"><h2>${title}</h2>${rows.length ? `<div class="table-wrap"><table><thead><tr><th></th><th class="num">Autos</th><th class="num">Ingresos</th><th class="num">%</th><th></th></tr></thead><tbody>
+      return `<section class="card"><h2>${title}</h2>${rows.length ? `<div class="table-wrap"><table><thead><tr><th></th><th class="num">${col}</th><th class="num">Ingresos</th><th class="num">%</th><th></th></tr></thead><tbody>
         ${rows.map(([k, g]) => `<tr><td>${esc(name(k))}</td><td class="num">${g.n}</td><td class="num">${money(g.sum)}</td><td class="num">${total ? Math.round(g.sum / total * 100) : 0}%</td>
         <td class="bar-cell"><i style="width:${(g.sum / max * 100).toFixed(1)}%"></i></td></tr>`).join('')}</tbody></table></div>` : '<p class="empty">Sin datos.</p>'}</section>`;
     };
+    const porPago = Object.keys(PAGOS).map(k => {
+      const a = L.filter(l => l.forma_pago === k), b = ve.data.filter(v => v.forma_pago === k);
+      return [k, { n: a.length + b.length, sum: a.reduce((s, l) => s + Number(l.monto), 0) + b.reduce((s, v) => s + Number(v.total), 0) }];
+    }).filter(([, g]) => g.n).sort((a, b) => b[1].sum - a[1].sum);
     const P = { hoy: 'Hoy', 7: '7 días', 30: '30 días', mes: 'Este mes', mesant: 'Mes pasado', custom: 'Fechas' };
     main.innerHTML = `
       <div class="view-head"><h1>Reportes</h1><button class="btn btn--sm btn--glass" type="button" id="rcsv">Descargar CSV</button></div>
@@ -1635,12 +1727,12 @@
         <div class="view-head" style="margin-bottom:8px"><h2 style="margin:0">Ingresos por ${monthly ? 'mes' : 'día'}</h2>
           <div class="seg"><button type="button" data-cv="chart" aria-pressed="true">Gráfica</button><button type="button" data-cv="table" aria-pressed="false">Tabla</button></div></div>
         <div class="chart" id="chart"></div>
-        <div class="table-wrap" id="chartTable" hidden><table><thead><tr><th>${monthly ? 'Mes' : 'Día'}</th><th class="num">Autos</th><th class="num">Ingresos</th></tr></thead>
-          <tbody>${points.map(p => `<tr><td>${esc(p.label)}</td><td class="num">${p.n}</td><td class="num">${money(p.sum)}</td></tr>`).join('')}</tbody></table></div>
+        <div class="table-wrap" id="chartTable" hidden><table><thead><tr><th>${monthly ? 'Mes' : 'Día'}</th><th class="num">Autos</th><th class="num">Lavados</th><th class="num">Productos</th><th class="num">Total</th></tr></thead>
+          <tbody>${points.map(p => `<tr><td>${esc(p.label)}</td><td class="num">${p.n}</td><td class="num">${money(p.lav)}</td><td class="num">${money(p.ven)}</td><td class="num">${money(p.sum)}</td></tr>`).join('')}</tbody></table></div>
       </section>
       ${breakdown('Por servicio', group(l => l.servicio_id), servName)}
       ${breakdown('Por empleado', group(l => l.empleado_id), empName)}
-      ${breakdown('Por forma de pago', group(l => l.forma_pago), k => PAGOS[k])}
+      ${breakdown('Por forma de pago (lavados y productos)', porPago, k => PAGOS[k], 'Cobros')}
       ${breakdown('Por tipo de vehículo', group(l => l.tipo_vehiculo), k => TIPOS[k])}`;
     $$('[data-p]', main).forEach(b => b.addEventListener('click', () => go('reportes', { preset: b.dataset.p, desde, hasta })));
     $('#rf').addEventListener('change', e => go('reportes', { preset: 'custom', desde: e.currentTarget.desde.value, hasta: e.currentTarget.hasta.value }));
@@ -1649,7 +1741,7 @@
       $('#chart').hidden = b.dataset.cv !== 'chart'; $('#chartTable').hidden = b.dataset.cv !== 'table';
     }));
     $('#rcsv').addEventListener('click', () => downloadCsv(`reporte_${desde}_a_${hasta}.csv`, [
-      [monthly ? 'Mes' : 'Día', 'Autos', 'Ingresos'], ...points.map(p => [p.k, p.n, p.sum]),
+      [monthly ? 'Mes' : 'Día', 'Autos', 'Lavados', 'Productos', 'Total'], ...points.map(p => [p.k, p.n, p.lav, p.ven, p.sum]),
     ]));
     drawBars($('#chart'), points);
   };
@@ -1696,7 +1788,7 @@
   // =========================================================
   // EMPLEADOS (admin)
   // =========================================================
-  VIEWS.empleados = async () => {
+  VIEWS.empleados = async (_arg, main) => {
     await loadCatalogs();
     const { data: pend, error } = await db.rpc('cuentas_pendientes');
     if (error) throw error;
@@ -1711,7 +1803,18 @@
           <button class="btn btn--sm btn--glass" type="button" data-edit="${e.id}">Editar</button></li>`).join('')}</ul>` : '<p class="empty">Aún no hay empleados.</p>'}</section>`;
     $('#nuevoEmp').addEventListener('click', () => empForm(null, pend));
     $$('[data-edit]', main).forEach(b => b.addEventListener('click', () => empForm(S.empleados.find(e => e.id === b.dataset.edit), pend)));
-    $$('[data-aprobar]', main).forEach(b => b.addEventListener('click', () => empForm(null, pend, b.dataset.aprobar, b.dataset.email)));
+    $$('[data-aprobar]', main).forEach(b => b.addEventListener('click', () => {
+      // Si la persona ya estaba en el equipo sin cuenta, se le liga (no se duplica en reportes ni asistencia)
+      const id = b.dataset.aprobar, correo = b.dataset.email, sin = S.empleados.filter(e => e.activo && !e.user_id);
+      if (!sin.length) return empForm(null, pend, id, correo);
+      const { el, close } = sheet('¿De quién es esta cuenta?', `<p class="muted" style="margin-top:0">${esc(correo)}</p>
+        ${sin.map(e => `<button type="button" class="btn btn--glass btn--block" data-quien="${e.id}" style="margin-bottom:8px">${esc(e.nombre)}</button>`).join('')}
+        <button type="button" class="btn btn--block" data-quien="">Es una persona nueva</button>`);
+      el.addEventListener('click', ev => {
+        const x = ev.target.closest('[data-quien]'); if (!x) return;
+        close(); empForm(S.empleados.find(e => e.id === x.dataset.quien) || null, pend, id, correo);
+      });
+    }));
   };
   const empForm = (emp, pend, linkId = '', email = '') => {
     const accounts = pend.map(p => `<option value="${p.user_id}" ${p.user_id === linkId ? 'selected' : ''}>${esc(p.email)}</option>`).join('');
@@ -1741,7 +1844,7 @@
   // =========================================================
   // HORARIOS (todos ven; admin edita)
   // =========================================================
-  VIEWS.horarios = async () => {
+  VIEWS.horarios = async (_arg, main) => {
     await loadCatalogs();
     const { data, error } = await db.from('horarios').select('*');
     if (error) throw error;
@@ -1815,7 +1918,7 @@
   };
   const faltaSql = e => /publicaciones|aviso|bucket|schema cache|does not exist/i.test(e?.message || '');
 
-  VIEWS.pagina = async () => {
+  VIEWS.pagina = async (_arg, main) => {
     const [aj, pub] = await Promise.all([
       db.from('ajustes').select('*').eq('id', 1).single(),
       db.from('publicaciones').select('*').order('fijado', { ascending: false }).order('creado', { ascending: false }),
@@ -1910,7 +2013,7 @@
       if (!dias.length) return toast('Elige al menos un día', 'error');
       if (f.hora_cierre.value <= f.hora_apertura.value || f.cierre_domingo.value <= f.hora_apertura.value) return toast('La hora de cierre debe ser después de la apertura', 'error');
       const { error } = await db.from('ajustes').update({ hora_apertura: f.hora_apertura.value, hora_cierre: f.hora_cierre.value, cierre_domingo: f.cierre_domingo.value, dias_abierto: dias, actualizado: new Date().toISOString() }).eq('id', 1);
-      if (error) return fail(error); toast('Horario guardado · ya se ve en la página');
+      if (error) return fail(error); toast('Horario guardado · ya se ve en la página'); loadCatalogs().catch(() => {});
     });
     $('#avisoF').addEventListener('submit', async e => {
       e.preventDefault(); const f = e.target, txt = f.aviso.value.trim();
@@ -1990,15 +2093,16 @@
   const tel10 = t => { const d = String(t || '').replace(/\D/g, ''); return d.length >= 10 ? d.slice(-10) : null; };
   const diasEntre = (a, b) => Math.round((new Date(b + 'T12:00:00') - new Date(a + 'T12:00:00')) / 86400000);
 
-  VIEWS.regresar = async (q = {}) => {
+  VIEWS.regresar = async (q = {}, main) => {
     const hoy = ymd(), umbral = q.dias || 30, desde = addDays(hoy, -365);
-    const [lv, ct, rc, rg] = await Promise.all([
-      db.from('lavados').select('fecha,cliente_nombre,cliente_telefono,vehiculo').not('cliente_telefono', 'is', null).gte('fecha', desde).order('fecha', { ascending: false }).limit(5000),
-      db.from('citas').select('fecha,estado,cliente_nombre,cliente_telefono,vehiculo').gte('fecha', desde).limit(5000),
-      db.from('recordatorios').select('cliente_nombre,cliente_telefono,vehiculo,ultimo_lavado,activo').limit(2000),
-      db.from('regresos').select('cliente_telefono,tipo,creado').gte('creado', addDays(hoy, -120)).order('creado', { ascending: false }).limit(5000),
+    const [vi, ct, rc, rg, nm] = await Promise.all([
+      todas(() => db.rpc('clientes_visitas').order('tel')),
+      todas(() => db.from('citas').select('id,fecha,estado,cliente_nombre,cliente_telefono,vehiculo').gte('fecha', desde).order('id')),
+      todas(() => db.from('recordatorios').select('id,cliente_nombre,cliente_telefono,vehiculo,ultimo_lavado,activo').order('id')),
+      todas(() => db.from('regresos').select('id,cliente_telefono,tipo,creado').eq('tipo', 'invitado').gte('creado', addDays(hoy, -120)).order('creado', { ascending: false }).order('id')),
+      todas(() => db.from('regresos').select('id,cliente_telefono').eq('tipo', 'no_molestar').order('id')),   // sin fecha: no caduca
     ]);
-    if (lv.error) throw lv.error; if (ct.error) throw ct.error; if (rc.error) throw rc.error;
+    if (vi.error && !faltaFuncion(vi.error)) throw vi.error; if (ct.error) throw ct.error; if (rc.error) throw rc.error;
     const sinTabla = !!rg.error, regs = rg.data || [];
 
     // Un cliente por teléfono, con su última visita
@@ -2011,12 +2115,18 @@
       if (!c.nombre && nombre) c.nombre = nombre; if (!c.auto && auto) c.auto = auto;
       M.set(k, c);
     };
-    lv.data.forEach(l => visita(l.cliente_telefono, ymd(new Date(l.fecha)), l.cliente_nombre, l.vehiculo));
-    ct.data.filter(c => c.estado === 'atendida').forEach(c => visita(c.cliente_telefono, c.fecha, c.cliente_nombre, c.vehiculo));
+    if (vi.data) vi.data.forEach(v => M.set(v.tel, { ...v }));
+    else {   // mientras no se corra supabase/coherencia.sql
+      const lv = await todas(() => db.from('lavados').select('id,fecha,cliente_nombre,cliente_telefono,vehiculo').not('cliente_telefono', 'is', null).gte('fecha', desde).order('id'));
+      if (lv.error) throw lv.error;
+      lv.data.forEach(l => visita(l.cliente_telefono, ymd(new Date(l.fecha)), l.cliente_nombre, l.vehiculo));
+      ct.data.filter(c => c.estado === 'atendida').forEach(c => visita(c.cliente_telefono, c.fecha, c.cliente_nombre, c.vehiculo));
+    }
     rc.data.forEach(r => { const k = tel10(r.cliente_telefono); if (k && M.has(k)) { const c = M.get(k); if (!c.nombre) c.nombre = r.cliente_nombre; } else visita(r.cliente_telefono, r.ultimo_lavado, r.cliente_nombre, r.vehiculo); });
     const conCita = new Set(ct.data.filter(c => c.fecha >= hoy && ['pendiente', 'confirmada'].includes(c.estado)).map(c => tel10(c.cliente_telefono)));
-    const noMolestar = new Set(regs.filter(r => r.tipo === 'no_molestar').map(r => r.cliente_telefono));
-    const invitado = new Map(); regs.filter(r => r.tipo === 'invitado').forEach(r => { if (!invitado.has(r.cliente_telefono)) invitado.set(r.cliente_telefono, r.creado); });
+    // Ni quien pidió que no le escriban ni quien se dio de baja de los recordatorios
+    const noMolestar = new Set([...(nm.data || []), ...rc.data.filter(r => !r.activo)].map(r => tel10(r.cliente_telefono)));
+    const invitado = new Map(); regs.forEach(r => { if (!invitado.has(r.cliente_telefono)) invitado.set(r.cliente_telefono, r.creado); });
 
     const todos = [...M.values()].map(c => ({ ...c, dias: diasEntre(c.ultima, hoy), inv: invitado.get(c.tel) || null }));
     const lista = todos.filter(c => c.dias >= umbral && !conCita.has(c.tel) && !noMolestar.has(c.tel))
@@ -2138,8 +2248,8 @@
   // Tarjeta "Mi asistencia" (sale en Resumen y en Asistencia)
   async function miChecador(box) {
     if (!box || !S.me) return;
-    const desde = new Date(); desde.setHours(0, 0, 0, 0); desde.setDate(desde.getDate() - 1);
-    const { data, error } = await db.from('asistencias').select('*').eq('empleado_id', S.me.id).gte('fecha', desde.toISOString()).order('fecha');
+    const desde = dayStart(addDays(ymd(), -1));
+    const { data, error } = await db.from('asistencias').select('*').eq('empleado_id', S.me.id).gte('fecha', desde).order('fecha');
     if (error) { box.innerHTML = ''; return; }
     const hoyRegs = data.filter(x => ymd(new Date(x.fecha)) === ymd());
     const res = resumenDia(hoyRegs, ymd());
@@ -2159,15 +2269,15 @@
     });
   }
 
-  VIEWS.asistencia = async (q = {}) => {
+  VIEWS.asistencia = async (q = {}, main) => {
     await loadCatalogs();
     const hoy = ymd(), fecha = q.fecha || hoy, periodo = q.periodo || 'semana';
     const emps = S.empleados.filter(e => e.activo);
     if (!S.isAdmin) {
       // Empleado: su checador y su historial de 14 días
-      const desde = new Date(addDays(hoy, -14) + 'T00:00:00');
+      const desde = dayStart(addDays(hoy, -14)), alta = ymd(new Date(S.me.creado));
       const [{ data: regs, error }, { data: hs }] = await Promise.all([
-        db.from('asistencias').select('*').eq('empleado_id', S.me.id).gte('fecha', desde.toISOString()).order('fecha'),
+        db.from('asistencias').select('*').eq('empleado_id', S.me.id).gte('fecha', desde).order('fecha'),
         db.from('horarios').select('*').eq('empleado_id', S.me.id),
       ]);
       if (error) throw error;
@@ -2175,8 +2285,8 @@
       main.innerHTML = `<div class="view-head"><h1>Asistencia</h1></div><div id="miChecador"></div>
         <section class="card"><h2>Tus últimos 14 días</h2><ul class="list">${dias.map(d => {
           const res = resumenDia(regs.filter(x => ymd(new Date(x.fecha)) === d), d);
-          const h = (hs || []).find(x => x.dia_semana === new Date(d + 'T12:00:00').getDay());
-          const [t, c] = estadoDia(h, res, d, 10);
+          const h = d >= alta && (hs || []).find(x => x.dia_semana === new Date(d + 'T12:00:00').getDay());
+          const [t, c] = estadoDia(h, res, d, S.ajustes?.tolerancia_min ?? 10);
           return `<li class="item"><span class="item__time">${fmtDay(d)}</span><div class="item__main"><strong>${res.entrada ? fmtHoraIso(res.entrada.fecha) + ' – ' + (res.salida ? fmtHoraIso(res.salida.fecha) : res.enTurno ? 'trabajando' : 'sin salida') : '—'}</strong><small>${res.min ? fmtDur(res.min) : ''}</small></div><span class="badge badge--${c}">${t}</span></li>`;
         }).join('')}</ul></section>`;
       return miChecador($('#miChecador'));
@@ -2191,7 +2301,7 @@
     const [pIni, pFin] = per[periodo];
     const ini = [pIni, fecha].sort()[0], fin = [pFin, fecha].sort().reverse()[0];
     const [ra, rh, rj, rp] = await Promise.all([
-      db.from('asistencias').select('*').gte('fecha', new Date(addDays(ini, -1) + 'T00:00:00').toISOString()).lte('fecha', new Date(addDays(fin, 1) + 'T23:59:59').toISOString()).order('fecha').limit(5000),
+      todas(() => db.from('asistencias').select('*').gte('fecha', dayStart(ini)).lt('fecha', dayStart(addDays(fin, 1))).order('fecha').order('id')),
       db.from('horarios').select('*'),
       db.from('ajustes').select('*').eq('id', 1).single(),
       db.rpc('empleados_con_pin'),
@@ -2200,7 +2310,9 @@
     const regs = ra.data || [], hs = rh.data || [], a = rj.data || {}, conPin = new Set(rp.data || []);
     const tol = a.tolerancia_min ?? 10;
     const deDia = (eid, d) => regs.filter(x => x.empleado_id === eid && ymd(new Date(x.fecha)) === d);
-    const horario = (eid, d) => hs.find(x => x.empleado_id === eid && x.dia_semana === new Date(d + 'T12:00:00').getDay());
+    // Antes de darse de alta no cuenta como falta
+    const alta = Object.fromEntries(emps.map(e => [e.id, ymd(new Date(e.creado))]));
+    const horario = (eid, d) => d < alta[eid] ? undefined : hs.find(x => x.empleado_id === eid && x.dia_semana === new Date(d + 'T12:00:00').getDay());
 
     const filas = emps.map(e => {
       const res = resumenDia(deDia(e.id, fecha), fecha), h = horario(e.id, fecha);
@@ -2317,7 +2429,7 @@
     });
   };
 
-  VIEWS.ajustes = async () => {
+  VIEWS.ajustes = async (_arg, main) => {
     await loadCatalogs();
     const { data: a, error } = await db.from('ajustes').select('*').eq('id', 1).single();
     if (error) throw error;
@@ -2345,12 +2457,13 @@
     $('#af').addEventListener('submit', async e => {
       e.preventDefault(); const f = e.target;
       const dias = $$('#dias .chip').filter(b => b.getAttribute('aria-pressed') === 'true').map(b => Number(b.dataset.d));
+      if (!dias.length) return toast('Elige al menos un día', 'error');
       if (f.hora_cierre.value <= f.hora_apertura.value || f.cierre_domingo.value <= f.hora_apertura.value) { toast('La hora de cierre debe ser después de la apertura', 'error'); return; }
       const { error } = await db.from('ajustes').update({
         hora_apertura: f.hora_apertura.value, hora_cierre: f.hora_cierre.value, cierre_domingo: f.cierre_domingo.value, capacidad_hora: Number(f.capacidad_hora.value),
         dias_anticipacion: Number(f.dias_anticipacion.value), dias_abierto: dias, actualizado: new Date().toISOString(),
       }).eq('id', 1);
-      if (error) return fail(error); toast('Ajustes guardados');
+      if (error) return fail(error); toast('Ajustes guardados'); loadCatalogs().catch(() => {});
     });
     main.addEventListener('click', async e => {
       const b = e.target.closest('[data-save]'); if (!b) return;

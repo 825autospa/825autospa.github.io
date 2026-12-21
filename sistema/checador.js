@@ -54,6 +54,7 @@
         if (/no está activado/.test(j.message || '')) { try { localStorage.removeItem('checador825'); } catch (e) { /* nada */ } location.reload(); return; }
         return error(j.message || 'No se pudo checar. Intenta otra vez.');
       }
+      if (j.error) return error(j.error);
       pin = ''; paint(); mostrar(j);
     } catch (e) { error('Sin internet. Revisa la conexión e intenta otra vez.'); }
     finally { busy = false; }
