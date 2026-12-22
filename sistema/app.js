@@ -267,7 +267,7 @@
       { el: '.tour-help', t: '¿Dudas?', d: 'Este botón repite la guía de la sección en la que estés.' },
     ],
     registrar: [
-      { el: '#lavForm [name="placas"]', t: 'Primero las placas', d: 'Son obligatorias. Si el auto ya vino antes, verás su historial y sus datos se llenan solos.' },
+      { el: '#lavForm [name="placas"]', t: 'Las placas', d: 'Son opcionales, pero conviene anotarlas: así queda el historial del auto. Si ya vino antes, verás su historial y sus datos se llenan solos.' },
       { el: '#lavForm .llegada', t: 'Así llegó el auto', d: 'Toma fotos de los 4 lados y marca los golpes o rayones que ya traía. Sirven de prueba si hay un reclamo.' },
       { el: '#lavForm [data-chips="tipo_vehiculo"]', t: 'Tipo de vehículo', d: 'Elige el tipo de vehículo.' },
       { el: '#lavForm [name="servicio_id"]', t: 'Servicio y cobro', d: 'Elige el servicio; el precio se llena solo y lo puedes cambiar si cobraste otra cantidad.' },
@@ -1023,7 +1023,7 @@
       ${c ? `<p class="card" style="padding:12px 14px">Cita de <strong>${esc(c.cliente_nombre)}</strong> · ${fmtTime(c.hora)}</p>` : ''}
       <form class="card" id="lavForm" autocomplete="off">
         <div class="grid2">
-          <label class="field field--placa"><span>Placas <b class="req">obligatorias</b></span><input name="placas" required maxlength="14" autocapitalize="characters" placeholder="ABC123D" aria-describedby="placaHist"></label>
+          <label class="field field--placa"><span>Placas <b class="req">opcional</b></span><input name="placas" maxlength="14" autocapitalize="characters" placeholder="ABC123D" aria-describedby="placaHist"></label>
           <label class="field"><span>Vehículo</span><input name="vehiculo" maxlength="80" placeholder="Marca, modelo, color" value="${esc(c?.vehiculo || '')}"></label>
         </div>
         <div class="placa-hist" id="placaHist" hidden></div>
@@ -1109,7 +1109,7 @@
       e.preventDefault();
       const btn = $('[type=submit]', f);
       const placa = normPlaca(f.placas.value);
-      if (!placaOk(placa)) { toast('Escribe las placas (o el número del permiso si no trae)', 'error'); f.placas.focus(); return; }
+      if (placa && !placaOk(placa)) { toast('Revisa las placas: de 4 a 10 letras o números (o déjalas vacías)', 'error'); f.placas.focus(); return; }
       if (!fotos.length && !btn.dataset.armed) {
         btn.dataset.armed = '1'; const old = btn.textContent; btn.textContent = '¿Guardar sin fotos? Toca otra vez';
         setTimeout(() => { delete btn.dataset.armed; btn.textContent = old; }, 4000);
@@ -1123,7 +1123,7 @@
       const row = {
         tipo_vehiculo: f.tipo_vehiculo.value, servicio_id: Number(f.servicio_id.value), monto: Number(f.monto.value),
         forma_pago: f.forma_pago.value, empleado_id: f.empleado_id.value || null,
-        placas: placa, vehiculo: f.vehiculo.value.trim() || null,
+        placas: placa || null, vehiculo: f.vehiculo.value.trim() || null,
         cliente_nombre: f.cliente_nombre.value.trim() || null, cliente_telefono: tel.length >= 7 ? tel.slice(-10) : null,
         notas: f.notas.value.trim() || null, cita_id: c?.id || null,
       };
@@ -1156,7 +1156,7 @@
           if (r.error) fail(r.error);
         }
       }
-      toast(`Lavado guardado · ${placa} · ${money(row.monto)}`);
+      toast(`Lavado guardado${placa ? ' · ' + placa : ''} · ${money(row.monto)}`);
       c ? go('hoy') : go('registrar');
     });
   };
