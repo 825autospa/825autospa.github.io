@@ -885,3 +885,26 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .qa__auto { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 0; border-radius: 14px; background: var(--card-2); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
 .qa__auto:hover { background: var(--accent-tint); }
 .qa__auto small { color: var(--muted); }
+
+/* ===== Notas del equipo ===== */
+.notas-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; margin-bottom: 14px; }
+.nota { --nc: var(--accent); display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 14px; border-radius: var(--radius-sm); background: var(--card); box-shadow: var(--shadow); border-top: 4px solid var(--nc); }
+.nota--amarillo { --nc: #e8b400; } .nota--verde { --nc: #2fb36b; } .nota--azul { --nc: #3b82f6; } .nota--rosa { --nc: #e0569b; }
+.nota__top { display: flex; flex-wrap: wrap; gap: 6px; }
+.nota__txt { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; font-size: .95rem; }
+.nota.is-hecha .nota__txt { text-decoration: line-through; opacity: .55; }
+.nota__acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; padding-top: 4px; }
+.nota-f__pie { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; }
+.nota-f__pie .btn { margin-left: auto; }
+.notas-q { display: flex; margin: 0 0 14px; width: 100%; max-width: 420px; box-sizing: border-box; }
+.notas-q input { flex: 1; width: 100%; min-width: 0; }
+.notas-hechas summary { margin-bottom: 10px; }
+[data-chips="color"] .chip[data-value]::before { content: ""; display: inline-block; width: .7em; height: .7em; margin-right: .4em; border-radius: 50%; background: var(--accent); vertical-align: -.05em; }
+[data-chips="color"] .chip[data-value="amarillo"]::before { background: #e8b400; } [data-chips="color"] .chip[data-value="verde"]::before { background: #2fb36b; }
+[data-chips="color"] .chip[data-value="azul"]::before { background: #3b82f6; } [data-chips="color"] .chip[data-value="rosa"]::before { background: #e0569b; }
+.notas-hoy { all: unset; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px; width: 100%; margin: 0 0 14px; padding: 12px 16px; border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow); border-left: 4px solid var(--accent); cursor: pointer; }
+.notas-hoy__t { font-weight: 700; font-size: .85rem; }
+.notas-hoy__n { font-size: .9rem; color: var(--text); overflow-wrap: anywhere; }
+.notas-hoy__n + .notas-hoy__n { padding-top: 4px; border-top: 1px solid var(--line, rgba(127,127,127,.15)); }
+@media (max-width: 560px) { .nota-f__pie .btn { width: 100%; margin-left: 0; } }
+

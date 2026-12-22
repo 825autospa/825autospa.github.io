@@ -256,6 +256,11 @@
       { el: '#enLocal', t: 'Autos en el local', d: 'Cada auto registrado aparece aquí hasta que se entrega. Al entregarlo, revisa con el cliente las fotos de cómo llegó.' },
       { el: '#plQ', t: 'Buscar por placa', d: 'Escribe una placa (o parte) y verás cada visita: fotos, daños, quién lo recibió, lo lavó y lo entregó.' },
     ],
+    notas: [
+      { el: '#notaF', t: 'Notas del equipo', d: 'Escribe pendientes, avisos o encargos. Por defecto las ve todo el equipo; marca “Solo para mí” si es personal.' },
+      { el: '#notasQ', t: 'Buscar', d: 'Encuentra cualquier nota escribiendo una palabra.' },
+      { el: ['#notasGrid', '#notaF'], t: 'Fijar y marcar hecha', d: 'Las fijadas salen arriba y también en el Resumen. Cuando algo ya se hizo, márcalo como hecho.' },
+    ],
     hoy: [
       { t: '¡Bienvenido al sistema de 825 AutoSpa!', d: 'Te enseño en un minuto cómo se usa. Cada sección tiene su propia guía que sale solo la primera vez. Puedes saltarla cuando quieras.' },
       { el: ['.qa-btn', '.fab'], t: 'Acciones rápidas', d: 'Con “+” recibes o entregas un auto, apartas una cita, vendes o anotas un cliente desde cualquier pantalla.' },
@@ -526,7 +531,7 @@
   $('[data-bell]').addEventListener('click', () => go('citas'));
 
   // ---------- Menú personalizado (cada quien: qué ver, orden, barra del celular e inicio) ----------
-  const CORTO = { hoy: 'Hoy', registrar: 'Registrar', citas: 'Citas', placas: 'Placas', ventas: 'Vender', clientes: 'Clientes', regresar: 'Regresen',
+  const CORTO = { hoy: 'Hoy', registrar: 'Registrar', citas: 'Citas', placas: 'Placas', ventas: 'Vender', notas: 'Notas', clientes: 'Clientes', regresar: 'Regresen',
     asistencia: 'Asistencia', horarios: 'Horarios', empleados: 'Equipo', caja: 'Caja', inventario: 'Inventario', historial: 'Historial', reportes: 'Reportes', pagina: 'Mi página', ajustes: 'Ajustes' };
   const BARRA_DEF = ['hoy', 'registrar', 'citas', 'clientes'];
   const MAX_BARRA = 4;
@@ -628,6 +633,7 @@
       ['cita', '📅', 'Nueva cita', 'Apartar un horario'],
       ['vender', '🛍️', 'Vender producto', 'Aromatizantes y más'],
       ['cliente', '👤', 'Anotar cliente', 'Para recordarle su lavado'],
+      ['nota', '📝', 'Nueva nota', 'Un pendiente o aviso para el equipo'],
       ...(S.isAdmin ? [['gasto', '💸', 'Anotar gasto', 'Lo que salió de la caja']] : []),
     ];
     const { el, close } = sheet('¿Qué quieres hacer?', `<div class="qa">${acc.map(([k, ic, t, d]) => `<button type="button" class="qa__btn" data-qa="${k}"><i aria-hidden="true">${ic}</i><b>${t}</b><small>${d}</small></button>`).join('')}</div><div class="qa__local" hidden></div>`);
@@ -639,6 +645,7 @@
       if (k === 'cita') return ir('citas', '#nuevaCita');
       if (k === 'vender') return ir('ventas');
       if (k === 'cliente') return ir('clientes', '#nuevoRec');
+      if (k === 'nota') return ir('notas', '#notaFoco');
       if (k === 'gasto') return ir('caja', '#nuevoGasto');
       // Entregar: si hay uno, directo; si hay varios, se elige la placa
       b.disabled = true;
@@ -882,6 +889,12 @@
     $('#actQ').addEventListener('input', filtrar);
     $$('[data-f]', main).forEach(b => b.addEventListener('click', () => { fTipo = b.dataset.f; $$('[data-f]', main).forEach(x => x.setAttribute('aria-pressed', String(x === b))); filtrar(); }));
     $$('[data-view="clientes"]').forEach(b => { b.dataset.badge = porAvisar ? String(porAvisar) : ''; });
+    db.from('notas').select('*').eq('fijada', true).eq('hecha', false).order('creado', { ascending: false }).limit(3).then(({ data }) => {
+      if (S.view !== 'hoy' || !data?.length || $('.notas-hoy', main)) return;
+      $('.dash', main).insertAdjacentHTML('beforebegin', `<button type="button" class="card notas-hoy"><span class="notas-hoy__t">📌 Notas fijadas</span>
+        ${data.map(n => `<span class="notas-hoy__n">${esc(n.texto.length > 140 ? n.texto.slice(0, 140) + '…' : n.texto)}</span>`).join('')}</button>`);
+      $('.notas-hoy', main).addEventListener('click', () => go('notas'));
+    }, () => {});
     db.rpc('autos_en_local').then(({ data }) => {
       if (S.view !== 'hoy' || !data?.length || $('.enlocal', main)) return;
       $('.view-head', main).insertAdjacentHTML('afterend', `<button type="button" class="enlocal"><span class="placa">${esc(data[data.length - 1].placas || '—')}</span>
@@ -1010,6 +1023,82 @@
     }));
     if (!q && (S.enfocarBusqueda || (!sinSql && !autos.length))) { $('#plQ input').focus(); $('#plQ').scrollIntoView({ block: 'center' }); }
     S.enfocarBusqueda = false;
+  };
+
+  // =========================================================
+  // NOTAS del equipo (compartidas o solo para mí)
+  // =========================================================
+  const NOTA_COLORES = { '': 'Normal', amarillo: 'Amarillo', verde: 'Verde', azul: 'Azul', rosa: 'Rosa' };
+  const faltaNotasSql = e => /notas|schema cache|does not exist|relation/i.test(e?.message || '');
+  VIEWS.notas = async (q = '', main) => {
+    const r = await todas(() => db.from('notas').select('*').order('fijada', { ascending: false }).order('creado', { ascending: false }).order('id'));
+    const sinSql = !!r.error && faltaNotasSql(r.error);
+    if (r.error && !sinSql) throw r.error;
+    const notas = r.data || [], filtro = q.trim().toLowerCase();
+    const vis = notas.filter(n => !filtro || n.texto.toLowerCase().includes(filtro));
+    const pend = vis.filter(n => !n.hecha), hechas = vis.filter(n => n.hecha);
+    const autor = uid => uid === S.me.user_id ? 'Tú' : S.empleados.find(e => e.user_id === uid)?.nombre || '—';
+    const mia = n => n.autor === S.me.user_id || S.isAdmin;
+    const card = n => `<article class="nota nota--${n.color || 'normal'}${n.hecha ? ' is-hecha' : ''}" data-n="${n.id}">
+      ${n.fijada || n.privada ? `<div class="nota__top">${n.fijada ? '<span class="chip-sm">📌 Fijada</span>' : ''}${n.privada ? '<span class="chip-sm">🔒 Solo tú</span>' : ''}</div>` : ''}
+      <p class="nota__txt">${esc(n.texto)}</p>
+      <small class="muted">${esc(autor(n.autor))} · ${fmtStamp(n.editado || n.creado)}${n.editado ? ' (editada)' : ''}</small>
+      <div class="nota__acts">
+        <button type="button" class="btn btn--sm ${n.hecha ? 'btn--glass' : ''}" data-a="hecha">${n.hecha ? '↩ Pendiente' : '✓ Hecha'}</button>
+        <button type="button" class="btn btn--sm btn--glass" data-a="fijar">${n.fijada ? 'Desfijar' : 'Fijar'}</button>
+        ${mia(n) ? '<button type="button" class="btn btn--sm btn--glass" data-a="editar">Editar</button><button type="button" class="btn btn--sm btn--danger" data-a="borrar">Borrar</button>' : ''}
+      </div></article>`;
+    main.innerHTML = `
+      <div class="view-head"><div><h1>Notas</h1><p class="muted">Pendientes, avisos y encargos del equipo.</p></div>
+        <button class="btn btn--sm" type="button" id="notaFoco">+ Nueva nota</button></div>
+      ${sinSql ? `<section class="card card--alerta"><h2>Falta un paso para activar las notas</h2>
+        <p class="muted" style="margin-top:0">Hay que correr una sola vez <b>supabase/notas.sql</b> en Supabase (SQL Editor &gt; Run).</p></section>` : ''}
+      <form class="card" id="notaF" autocomplete="off">
+        <label class="field"><span>Nueva nota</span><textarea name="texto" rows="3" maxlength="2000" required placeholder="Ej.: Comprar shampoo el viernes · El cliente del Jetta gris regresa a las 5" ${sinSql ? 'disabled' : ''}></textarea></label>
+        <label class="field"><span>Color</span></label>${chips('color', NOTA_COLORES, '')}
+        <div class="nota-f__pie"><label class="check"><input type="checkbox" name="privada"> <span>Solo para mí</span></label>
+          <label class="check"><input type="checkbox" name="fijada"> <span>Fijar arriba</span></label>
+          <button class="btn" type="submit" ${sinSql ? 'disabled' : ''}>Guardar nota</button></div>
+      </form>
+      ${notas.length ? `<label class="search notas-q"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+        <input type="search" id="notasQ" value="${esc(q)}" placeholder="Buscar en las notas" aria-label="Buscar en las notas"></label>` : ''}
+      ${pend.length ? `<div class="notas-grid" id="notasGrid">${pend.map(card).join('')}</div>`
+        : `<p class="empty">${filtro ? `No hay notas con “${esc(q)}”.` : sinSql ? '' : 'No hay pendientes. Escribe la primera nota arriba.'}</p>`}
+      ${hechas.length ? `<details class="regs notas-hechas"><summary>Ver ${hechas.length} ${hechas.length === 1 ? 'hecha' : 'hechas'}</summary><div class="notas-grid">${hechas.map(card).join('')}</div></details>` : ''}`;
+
+    const f = $('#notaF', main);
+    wireChips(f);
+    $('#notaFoco', main).addEventListener('click', () => { f.texto.focus(); f.scrollIntoView({ block: 'center', behavior: 'smooth' }); });
+    f.addEventListener('submit', async e => {
+      e.preventDefault();
+      const texto = f.texto.value.trim(); if (!texto) return f.texto.focus();
+      const btn = $('[type=submit]', f); btn.disabled = true;
+      const { error } = await db.from('notas').insert({ texto, color: f.color.value, privada: f.privada.checked, fijada: f.fijada.checked });
+      btn.disabled = false;
+      if (error) return fail(faltaNotasSql(error) ? new Error('Falta correr supabase/notas.sql en Supabase') : error);
+      toast('Nota guardada'); go('notas');
+    });
+    let qt;
+    $('#notasQ', main)?.addEventListener('input', e => { clearTimeout(qt); const v = e.target.value; qt = setTimeout(() => { go('notas', v); requestAnimationFrame(() => { const i = $('#notasQ'); if (i) { i.focus(); i.setSelectionRange(v.length, v.length); } }); }, 350); });
+    main.addEventListener('click', async e => {
+      const b = e.target.closest('[data-a]'); if (!b) return;
+      const n = notas.find(x => x.id === Number(b.closest('[data-n]').dataset.n)); if (!n) return;
+      const upd = async (v, msg) => { const { error } = await db.from('notas').update(v).eq('id', n.id); if (error) return fail(error); toast(msg); go('notas', q); };
+      if (b.dataset.a === 'hecha') return upd({ hecha: !n.hecha }, n.hecha ? 'Otra vez pendiente' : '✓ Hecha');
+      if (b.dataset.a === 'fijar') return upd({ fijada: !n.fijada }, n.fijada ? 'Nota desfijada' : '📌 Fijada arriba');
+      if (b.dataset.a === 'borrar') return confirmTwice(b, async () => { const { error } = await db.from('notas').delete().eq('id', n.id); if (error) return fail(error); toast('Nota borrada'); go('notas', q); });
+      const { el, close } = sheet('Editar nota', `<form>
+        <label class="field"><span>Nota</span><textarea name="texto" rows="5" maxlength="2000" required>${esc(n.texto)}</textarea></label>
+        <label class="field"><span>Color</span></label>${chips('color', NOTA_COLORES, n.color || '')}
+        <label class="check" style="margin-bottom:14px"><input type="checkbox" name="privada" ${n.privada ? 'checked' : ''} ${n.autor === S.me.user_id ? '' : 'disabled'}> <span>Solo para mí</span></label>
+        <button class="btn btn--block">Guardar</button></form>`);
+      $('form', el).addEventListener('submit', async ev => {
+        ev.preventDefault(); const g = ev.target, texto = g.texto.value.trim(); if (!texto) return;
+        const v = { texto, color: g.color.value }; if (n.autor === S.me.user_id) v.privada = g.privada.checked;
+        const { error } = await db.from('notas').update(v).eq('id', n.id); if (error) return fail(error);
+        close(); toast('Nota guardada'); go('notas', q);
+      });
+    });
   };
 
   // =========================================================
