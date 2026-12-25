@@ -66,5 +66,6 @@
     if (/^\d$/.test(k) && pin.length < 4) { pin += k; paint(); $('#msg').textContent = ''; if (pin.length === 4) setTimeout(enviar, 120); }
   };
   $('#pad').addEventListener('click', e => { const b = e.target.closest('button'); if (b) tecla(b.dataset.k || b.textContent.trim()); });
+  if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
   document.addEventListener('keydown', e => { if (/^\d$/.test(e.key)) tecla(e.key); else if (e.key === 'Backspace') tecla('del'); else if (e.key === 'Enter') tecla('ok'); });
 })();

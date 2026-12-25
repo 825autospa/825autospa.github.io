@@ -464,6 +464,9 @@
     const quien = sem.length > 1 && seguidos ? `${DIAS[sem[0]]} a ${DIAS[sem[sem.length - 1]].toLowerCase()}` : sem.map(d => DIAS[d]).join(', ');
     return ' ' + [sem.length && `${quien} ${h(a.hora_apertura)} a ${h(a.hora_cierre)}`, a.dias_abierto.includes(0) && `Domingo ${h(a.hora_apertura)} a ${h(a.cierre_domingo)}`].filter(Boolean).join('. ') + '.';
   };
+  // Copia del sistema en el celular (abre rápido y sin internet); ver sw.js
+  if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+
   // Ojo: dentro de este aviso no se puede llamar a Supabase directo (se traba la sesión);
   // por eso se manda con setTimeout, para que corra cuando el aviso ya terminó.
   db.auth.onAuthStateChange((ev) => {
@@ -2308,10 +2311,46 @@
   const minDe = hhmm => { const [h, m] = hhmm.split(':').map(Number); return h * 60 + m; };
   const fmtDur = min => { min = Math.max(0, Math.round(min)); const h = Math.floor(min / 60), m = min % 60; return h ? `${h} h ${String(m).padStart(2, '0')} min` : `${m} min`; };
   const faltaSqlAsis = e => /asistencias|checar|empleados_pin|checador|function|schema cache|does not exist/i.test(e?.message || '');
-  const ubicacion = () => new Promise(res => {
-    if (!navigator.geolocation) return res(null);
-    navigator.geolocation.getCurrentPosition(p => res(p.coords), () => res(null), { enableHighAccuracy: true, timeout: 12000, maximumAge: 30000 });
-  });
+  // GPS: escucha varias lecturas y se queda con la más precisa. Así dentro del local (donde el GPS falla más)
+  // no rechaza a alguien que sí está ahí, y si ya hay una lectura buena de hace poco, responde al instante.
+  const GPS = { mejor: null, t: 0, pend: null };
+  const distM = (la1, lo1, la2, lo2) => { const r = Math.PI / 180, a = Math.sin((la2 - la1) * r / 2) ** 2 + Math.cos(la1 * r) * Math.cos(la2 * r) * Math.sin((lo2 - lo1) * r / 2) ** 2; return Math.round(12742000 * Math.asin(Math.sqrt(a))); };
+  const enLocal = c => { const a = S.ajustes; return !!(c && a && a.checador_lat != null) && distM(c.latitude, c.longitude, a.checador_lat, a.checador_lng) <= (a.checador_radio ?? 150); };
+  const guardaFix = c => { if (!GPS.mejor || Date.now() - GPS.t > 60000 || c.accuracy <= GPS.mejor.accuracy) { GPS.mejor = { latitude: c.latitude, longitude: c.longitude, accuracy: c.accuracy }; GPS.t = Date.now(); } };
+  // Devuelve { c } con la ubicación, o { err: 'permiso' | 'nogps' | 'nofix' }.
+  // precisa: para guardar la ubicación del local (espera la lectura más exacta, no se conforma con "ya estás dentro").
+  const ubicacion = (ms = 12000, precisa = false) => {
+    if (!navigator.geolocation) return Promise.resolve({ err: 'nogps' });
+    if (!precisa && GPS.mejor && Date.now() - GPS.t < 60000 && enLocal(GPS.mejor)) return Promise.resolve({ c: GPS.mejor });
+    if (!precisa && GPS.pend) return GPS.pend;
+    const pr = new Promise(res => {
+      let fin = false, id = null, alta = true, to = null;
+      const acaba = r => { if (fin) return; fin = true; clearTimeout(to); if (id != null) navigator.geolocation.clearWatch(id); if (GPS.pend === pr) GPS.pend = null; res(r); };
+      const ok = p => {
+        guardaFix(p.coords);
+        if (precisa) { if (p.coords.accuracy <= 15) acaba({ c: GPS.mejor }); return; }
+        if (enLocal(p.coords)) acaba({ c: p.coords });
+        else if (p.coords.accuracy <= 25) acaba({ c: GPS.mejor });   // lectura exacta y de verdad está lejos
+      };
+      const mal = e => {
+        if (e.code === 1) return acaba({ err: 'permiso' });
+        if (alta) {   // el GPS fino no respondió: intenta con la ubicación aproximada (wifi / antenas)
+          alta = false; navigator.geolocation.clearWatch(id);
+          id = navigator.geolocation.watchPosition(ok, mal, { enableHighAccuracy: false, maximumAge: 60000, timeout: 8000 });
+        }
+      };
+      id = navigator.geolocation.watchPosition(ok, mal, { enableHighAccuracy: true, maximumAge: 15000, timeout: 8000 });
+      to = setTimeout(() => acaba(GPS.mejor && Date.now() - GPS.t < 120000 ? { c: GPS.mejor } : { err: 'nofix' }), ms);
+    });
+    if (!precisa) GPS.pend = pr;
+    return pr;
+  };
+  // Si el celular ya dio permiso de ubicación, empieza a buscar desde que se ve el checador (sin preguntar nada)
+  const calentarGps = async () => {
+    try { const p = await navigator.permissions?.query({ name: 'geolocation' }); if (p && p.state === 'granted') ubicacion(20000); } catch (e) { /* navegador sin esta función */ }
+  };
+  const msgGps = err => err === 'permiso' ? 'El celular no le da permiso de ubicación al sistema. Actívalo en los ajustes del navegador y vuelve a intentar.'
+    : err === 'nogps' ? 'Este aparato no tiene ubicación.' : 'No encontramos tu ubicación. Activa la ubicación (GPS) del celular y vuelve a intentar.';
   // Junta los registros de un empleado en un día: primera entrada, última salida y minutos trabajados
   const resumenDia = (regs, fecha) => {
     const r = regs.slice().sort((a, b) => a.fecha.localeCompare(b.fecha));
@@ -2358,11 +2397,20 @@
         <strong>${res.enTurno ? `Entraste a las ${fmtHoraIso(res.entrada.fecha)}` : res.entrada ? `Saliste a las ${fmtHoraIso(res.salida.fecha)}` : 'Aún no checas tu entrada'}</strong>
         <span class="muted">${res.min ? 'Llevas ' + fmtDur(res.min) + ' trabajadas' : 'Marca al llegar y al irte'}</span></div>
       <button type="button" class="btn checa__btn ${toca === 'entrada' ? 'checa__btn--in' : ''}" data-checar>${toca === 'entrada' ? 'Marcar entrada' : 'Marcar salida'}</button></section>`;
+    calentarGps();
     $('[data-checar]', box).addEventListener('click', async e => {
-      const b = e.currentTarget; b.disabled = true; b.textContent = 'Revisando ubicación…';
-      const pos = await ubicacion();
-      const { data: r, error: err } = await db.rpc('checar', { p_lat: pos ? pos.latitude : null, p_lng: pos ? pos.longitude : null });
-      if (err) { b.disabled = false; b.textContent = toca === 'entrada' ? 'Marcar entrada' : 'Marcar salida'; return toast(faltaSqlAsis(err) && !/autolavado|ubicaci|checaste/.test(err.message) ? 'Falta correr supabase/asistencia.sql' : err.message, 'error'); }
+      const b = e.currentTarget, txt = toca === 'entrada' ? 'Marcar entrada' : 'Marcar salida';
+      const reset = () => { b.disabled = false; b.textContent = txt; };
+      b.disabled = true; b.textContent = 'Buscando tu ubicación…';
+      const { c: pos, err: ge } = await ubicacion();
+      if (!pos) { reset(); return toast(msgGps(ge), 'error'); }
+      b.textContent = 'Registrando…';
+      const { data: r, error: err } = await db.rpc('checar', { p_lat: pos.latitude, p_lng: pos.longitude });
+      if (err) {
+        reset();
+        if (/Estás a/.test(err.message)) { const debil = pos.accuracy > 40; GPS.mejor = null; return toast(err.message + (debil ? ` La señal del GPS está débil (±${Math.round(pos.accuracy)} m): sal al patio o junto a la entrada y vuelve a intentar.` : ''), 'error'); }
+        return toast(faltaSqlAsis(err) && !/autolavado|ubicaci|checaste|necesitas/.test(err.message) ? 'Falta correr supabase/asistencia.sql' : err.message, 'error');
+      }
       toast(`${r.tipo === 'entrada' ? '✅ Entrada' : '👋 Salida'} registrada a las ${fmtHoraIso(r.fecha)}`);
       if (['asistencia', 'hoy'].includes(S.view)) go(S.view, S.arg); else miChecador(box);
     });
@@ -2500,8 +2548,8 @@
     const cfg = $('#cfgChec');
     $('[data-ubic]', cfg).addEventListener('click', async e => {
       const b = e.currentTarget; b.disabled = true; b.textContent = 'Buscando ubicación…';
-      const p = await ubicacion(); b.disabled = false;
-      if (!p) { b.textContent = 'Guardar ubicación'; return toast('No se pudo leer la ubicación. Da permiso de ubicación al navegador.', 'error'); }
+      const { c: p, err: ge } = await ubicacion(10000, true); b.disabled = false;
+      if (!p) { b.textContent = 'Guardar ubicación'; return toast(msgGps(ge), 'error'); }
       const { error } = await db.from('ajustes').update({ checador_lat: p.latitude, checador_lng: p.longitude }).eq('id', 1);
       if (error) return fail(error); toast(`Ubicación guardada (precisión ±${Math.round(p.accuracy)} m)`); go('asistencia', q);
     });
