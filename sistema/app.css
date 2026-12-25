@@ -908,3 +908,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .notas-hoy__n + .notas-hoy__n { padding-top: 4px; border-top: 1px solid var(--line, rgba(127,127,127,.15)); }
 @media (max-width: 560px) { .nota-f__pie .btn { width: 100%; margin-left: 0; } }
 
+/* ===== Checar obligatorio u opcional ===== */
+.pin-checa { display: inline-flex; align-items: center; gap: 4px; margin-right: 6px; font-size: .78rem; font-weight: 600; color: var(--muted); cursor: pointer; }
+@media (max-width: 560px) { .pins .item { grid-template-columns: 1fr; } .pins .item__side { flex-wrap: wrap; } }
+

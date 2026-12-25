@@ -1914,6 +1914,7 @@
       <label class="field"><span>Acceso al sistema</span><select name="user_id">
         ${emp?.user_id ? '<option value="__keep" selected>Mantener su cuenta actual</option><option value="">Quitar acceso</option>' : '<option value="">Sin acceso (solo aparece en reportes)</option>'}
         ${accounts}</select></label>
+      ${'checa' in (emp || S.empleados[0] || {}) ? `<label class="field"><span>Checar entrada y salida</span></label>${chips('checa', { true: 'Obligatorio', false: 'No tiene que checar' }, String(emp ? emp.checa !== false : true))}` : ''}
       ${emp ? chips('activo', { true: 'Activo', false: 'Inactivo' }, String(emp.activo)) : ''}
       <button class="btn btn--block">Guardar</button></form>`);
     $('form', el).addEventListener('submit', async e => {
@@ -1921,12 +1922,15 @@
       const row = { nombre: f.nombre.value.trim(), telefono: f.telefono.value.trim() || null, rol: f.rol.value };
       if (f.user_id.value !== '__keep') row.user_id = f.user_id.value || null;
       if (emp) row.activo = f.activo.value === 'true';
+      if (f.checa) row.checa = f.checa.value === 'true';
       if (emp && emp.id === S.me.id && (row.rol !== 'admin' || row.activo === false || row.user_id === null)) {
         toast('No puedes quitarte tu propio acceso de administrador', 'error'); return;
       }
       const { error } = emp ? await db.from('empleados').update(row).eq('id', emp.id) : await db.from('empleados').insert(row);
       if (error) return fail(error);
-      close(); toast('Guardado'); go('empleados');
+      close(); toast('Guardado');
+      if (emp && emp.id === S.me.id && f.checa) S.me.checa = row.checa;
+      go('empleados');
     });
   };
 
@@ -2337,6 +2341,12 @@
   // Tarjeta "Mi asistencia" (sale en Resumen y en Asistencia)
   async function miChecador(box) {
     if (!box || !S.me) return;
+    if (S.me.checa === false) { box.innerHTML = ''; return; }   // a este empleado no se le pide checar
+    if (S.ajustes && 'checador_lat' in S.ajustes && S.ajustes.checador_lat == null) {
+      box.innerHTML = `<section class="card checa"><div class="checa__info"><small class="muted">Tu asistencia de hoy</small>
+        <strong>El checador aún no está listo</strong><span class="muted">Falta que el administrador guarde la ubicación del autolavado.</span></div></section>`;
+      return;
+    }
     const desde = dayStart(addDays(ymd(), -1));
     const { data, error } = await db.from('asistencias').select('*').eq('empleado_id', S.me.id).gte('fecha', desde).order('fecha');
     if (error) { box.innerHTML = ''; return; }
@@ -2371,11 +2381,13 @@
       ]);
       if (error) throw error;
       const dias = Array.from({ length: 14 }, (_, i) => addDays(hoy, -i));
+      const libre = S.me.checa === false;
       main.innerHTML = `<div class="view-head"><h1>Asistencia</h1></div><div id="miChecador"></div>
+        ${libre ? '<section class="card"><p class="muted" style="margin:0">✅ No necesitas checar entrada ni salida. Aquí ves los registros que haya hecho el administrador.</p></section>' : ''}
         <section class="card"><h2>Tus últimos 14 días</h2><ul class="list">${dias.map(d => {
           const res = resumenDia(regs.filter(x => ymd(new Date(x.fecha)) === d), d);
           const h = d >= alta && (hs || []).find(x => x.dia_semana === new Date(d + 'T12:00:00').getDay());
-          const [t, c] = estadoDia(h, res, d, S.ajustes?.tolerancia_min ?? 10);
+          const [t, c] = libre ? (res.entrada ? ['Trabajó', 'atendida'] : ['No checa', 'cancelada']) : estadoDia(h, res, d, S.ajustes?.tolerancia_min ?? 10);
           return `<li class="item"><span class="item__time">${fmtDay(d)}</span><div class="item__main"><strong>${res.entrada ? fmtHoraIso(res.entrada.fecha) + ' – ' + (res.salida ? fmtHoraIso(res.salida.fecha) : res.enTurno ? 'trabajando' : 'sin salida') : '—'}</strong><small>${res.min ? fmtDur(res.min) : ''}</small></div><span class="badge badge--${c}">${t}</span></li>`;
         }).join('')}</ul></section>`;
       return miChecador($('#miChecador'));
@@ -2403,9 +2415,10 @@
     const alta = Object.fromEntries(emps.map(e => [e.id, ymd(new Date(e.creado))]));
     const horario = (eid, d) => d < alta[eid] ? undefined : hs.find(x => x.empleado_id === eid && x.dia_semana === new Date(d + 'T12:00:00').getDay());
 
+    const libre = e => e.checa === false;   // no se le pide checar: sin faltas ni retardos
     const filas = emps.map(e => {
       const res = resumenDia(deDia(e.id, fecha), fecha), h = horario(e.id, fecha);
-      const [t, c] = estadoDia(h, res, fecha, tol);
+      const [t, c] = libre(e) ? (res.entrada ? ['Trabajó', 'atendida'] : ['No checa', 'cancelada']) : estadoDia(h, res, fecha, tol);
       return `<tr><td><strong>${esc(e.nombre)}</strong>${h ? `<small class="muted" style="display:block">${fmtTime(h.hora_inicio.slice(0, 5))} – ${fmtTime(h.hora_fin.slice(0, 5))}</small>` : ''}</td>
         <td>${res.entrada ? fmtHoraIso(res.entrada.fecha) : '—'}</td><td>${res.salida ? fmtHoraIso(res.salida.fecha) : res.enTurno ? '<span class="muted">trabajando</span>' : res.sinSalida ? '<span class="muted">sin salida</span>' : '—'}</td>
         <td class="num">${res.min ? fmtDur(res.min) : '—'}</td><td><span class="badge badge--${c}">${t}</span></td></tr>`;
@@ -2415,7 +2428,7 @@
     const resumen = emps.map(e => {
       let min = 0, dias = 0, retardos = 0, faltas = 0, minTarde = 0;
       diasPer.forEach(d => {
-        const res = resumenDia(deDia(e.id, d), d), [t, , tarde] = estadoDia(horario(e.id, d), res, d, tol);
+        const res = resumenDia(deDia(e.id, d), d), [t, , tarde] = libre(e) ? ['', '', 0] : estadoDia(horario(e.id, d), res, d, tol);
         min += res.min; if (res.entrada) dias++; if (tarde) { retardos++; minTarde += tarde; } if (t === 'Falta') faltas++;
       });
       return { e, min, dias, retardos, faltas, minTarde };
@@ -2442,7 +2455,7 @@
       <section class="card"><div class="card__top" style="margin-bottom:12px;flex-wrap:wrap"><h2 style="margin:0">Resumen</h2>
         <div class="seg" role="group" aria-label="Periodo">${Object.entries(per).map(([k, v]) => `<button type="button" data-per="${k}" aria-pressed="${k === periodo}">${v[2]}</button>`).join('')}</div></div>
         <div class="table-wrap"><table><thead><tr><th>Empleado</th><th class="num">Días</th><th class="num">Horas</th><th class="num">Retardos</th><th class="num">Faltas</th></tr></thead><tbody>
-        ${resumen.map(r => `<tr><td>${esc(r.e.nombre)}</td><td class="num">${r.dias}</td><td class="num">${fmtDur(r.min)}</td><td class="num">${r.retardos}${r.minTarde ? `<small class="muted"> (${r.minTarde} min)</small>` : ''}</td><td class="num">${r.faltas}</td></tr>`).join('')}</tbody></table></div>
+        ${resumen.map(r => `<tr><td>${esc(r.e.nombre)}${libre(r.e) ? ' <small class="muted">(no checa)</small>' : ''}</td><td class="num">${r.dias}</td><td class="num">${fmtDur(r.min)}</td><td class="num">${r.retardos}${r.minTarde ? `<small class="muted"> (${r.minTarde} min)</small>` : ''}</td><td class="num">${r.faltas}</td></tr>`).join('')}</tbody></table></div>
         <p class="muted" style="margin-bottom:0;font-size:.8rem">Del ${fmtDay(pIni)} al ${fmtDay(pFin)}. Los retardos y faltas se calculan con el horario de cada empleado (sección Horarios).</p></section>
 
       <section class="card" id="cfgChec"><h2>Cómo checan</h2>
@@ -2456,8 +2469,9 @@
           <div><h3>🔢 Tablet en el local</h3><p class="muted">Deja una tablet o celular en el autolavado con el checador abierto. Cada empleado pone su PIN de 4 números.</p>
             <button type="button" class="btn btn--sm" data-activar ${sinSql ? 'disabled' : ''}>Usar este aparato como checador</button>
             <button type="button" class="btn btn--sm btn--danger" data-desactivar ${sinSql ? 'disabled' : ''}>Desactivar todos los checadores</button>
-            <ul class="list pins">${emps.map(e => `<li class="item" data-e="${e.id}"><div class="item__main"><strong>${esc(e.nombre)}</strong><small>${conPin.has(e.id) ? '✅ Tiene PIN' : 'Sin PIN'}</small></div>
-              <div class="item__side"><input class="pin-in" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" placeholder="PIN" aria-label="PIN de ${esc(e.nombre)}" ${sinSql ? 'disabled' : ''}><button type="button" class="btn btn--sm btn--glass" data-pin ${sinSql ? 'disabled' : ''}>Guardar</button></div></li>`).join('')}</ul></div>
+            ${'checa' in (emps[0] || {}) ? '<p class="muted" style="margin:12px 0 0;font-size:.82rem">El interruptor <b>Checa</b> decide si a esa persona se le pide checar. Si lo apagas, no se le cuentan faltas ni retardos y no puede marcar.</p>' : ''}
+            <ul class="list pins">${emps.map(e => `<li class="item" data-e="${e.id}"><div class="item__main"><strong>${esc(e.nombre)}</strong><small>${libre(e) ? '🚫 No checa' : conPin.has(e.id) ? '✅ Tiene PIN' : 'Sin PIN'}</small></div>
+              <div class="item__side">${'checa' in e ? `<label class="pin-checa" title="Debe checar entrada y salida"><span>Checa</span><span class="switch"><input type="checkbox" data-checa ${e.checa ? 'checked' : ''} aria-label="${esc(e.nombre)} debe checar"><i></i></span></label>` : ''}<input class="pin-in" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" placeholder="PIN" aria-label="PIN de ${esc(e.nombre)}" ${sinSql ? 'disabled' : ''}><button type="button" class="btn btn--sm btn--glass" data-pin ${sinSql ? 'disabled' : ''}>Guardar</button></div></li>`).join('')}</ul></div>
         </div></section>`;
 
     $$('[data-shift]', main).forEach(b => b.addEventListener('click', () => go('asistencia', { periodo, fecha: b.dataset.shift === '0' ? hoy : [addDays(fecha, Number(b.dataset.shift)), hoy].sort()[0] })));
@@ -2508,6 +2522,15 @@
       try { localStorage.removeItem('checador825'); } catch (er) { /* nada */ }
       toast('Checadores desactivados. Vuelve a activar la tablet cuando quieras.');
     }));
+    $('.pins', cfg).addEventListener('change', async e => {
+      const sw = e.target.closest('[data-checa]'); if (!sw) return;
+      const id = sw.closest('[data-e]').dataset.e; sw.disabled = true;
+      const { error } = await db.from('empleados').update({ checa: sw.checked }).eq('id', id);
+      sw.disabled = false;
+      if (error) { sw.checked = !sw.checked; return fail(error); }
+      toast(sw.checked ? `${empName(id)} ya debe checar` : `${empName(id)} ya no tiene que checar`);
+      await loadCatalogs(); go('asistencia', q);
+    });
     $('.pins', cfg).addEventListener('click', async e => {
       const b = e.target.closest('[data-pin]'); if (!b) return;
       const li = b.closest('[data-e]'), pin = $('.pin-in', li).value.trim();
