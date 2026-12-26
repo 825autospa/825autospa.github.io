@@ -637,7 +637,7 @@
       ['vender', '🛍️', 'Vender producto', 'Aromatizantes y más'],
       ['cliente', '👤', 'Anotar cliente', 'Para recordarle su lavado'],
       ['nota', '📝', 'Nueva nota', 'Un pendiente o aviso para el equipo'],
-      ...(S.isAdmin ? [['gasto', '💸', 'Anotar gasto', 'Lo que salió de la caja']] : []),
+      ...(S.isAdmin ? [['gasto', '💸', 'Anotar gasto', 'Lo que salió de la caja'], ['atrasado', '📒', 'Día atrasado', 'Pasar lo de la libreta']] : []),
     ];
     const { el, close } = sheet('¿Qué quieres hacer?', `<div class="qa">${acc.map(([k, ic, t, d]) => `<button type="button" class="qa__btn" data-qa="${k}"><i aria-hidden="true">${ic}</i><b>${t}</b><small>${d}</small></button>`).join('')}</div><div class="qa__local" hidden></div>`);
     const ir = (view, despues) => { close(); S.despues = despues || null; go(view); };
@@ -650,6 +650,7 @@
       if (k === 'cliente') return ir('clientes', '#nuevoRec');
       if (k === 'nota') return ir('notas', '#notaFoco');
       if (k === 'gasto') return ir('caja', '#nuevoGasto');
+      if (k === 'atrasado') { close(); return capturarDia(); }
       // Entregar: si hay uno, directo; si hay varios, se elige la placa
       b.disabled = true;
       const { data, error } = await db.rpc('autos_en_local');
@@ -1111,7 +1112,7 @@
     const c = arg.cita;
     const guess = c?.servicio_id || S.servicios.find(s => s.activo)?.id;
     main.innerHTML = `
-      <div class="view-head"><h1>Registrar lavado</h1></div>
+      <div class="view-head"><h1>Registrar lavado</h1>${S.isAdmin && !c ? '<button type="button" class="btn btn--sm btn--glass" id="capDia">📒 Día atrasado</button>' : ''}</div>
       ${c ? `<p class="card" style="padding:12px 14px">Cita de <strong>${esc(c.cliente_nombre)}</strong> · ${fmtTime(c.hora)}</p>` : ''}
       <form class="card" id="lavForm" autocomplete="off">
         <div class="grid2">
@@ -1144,6 +1145,7 @@
       </form>`;
     const f = $('#lavForm');
     wireChips(f);
+    $('#capDia', main)?.addEventListener('click', () => capturarDia());
     let touched = false;
     const fillPrice = () => { if (touched) return; const s = S.servicios.find(x => x.id === Number(f.servicio_id.value)); f.monto.value = s?.precio_base ?? ''; };
     f.monto.addEventListener('input', () => { touched = true; });
@@ -1616,6 +1618,84 @@
   // CAJA (admin): entradas del día, gastos y corte de caja
   // =========================================================
   const CATEGORIAS = { insumos: 'Insumos', sueldos: 'Sueldos', servicios: 'Luz, agua, gas', renta: 'Renta', otro: 'Otro' };
+  // ---------- Capturar un día atrasado (lo de la libreta) ----------
+  // Para cuando un día no dio tiempo de registrar: se pasan los lavados con SU fecha,
+  // así la caja, los reportes y la comparación entre días quedan bien (no se juntan con el día en que se capturan).
+  const capturarDia = (fechaIni, despues) => {
+    if (!S.isAdmin) return toast('Solo el administrador puede capturar días anteriores', 'error');
+    const servs = S.servicios.filter(x => x.activo);
+    const min = addDays(ymd(), -90);
+    const { el, close } = sheet('Capturar día atrasado', `<form id="atrF" autocomplete="off">
+      <p class="muted" style="margin-top:0">Pasa aquí lo que anotaron en la libreta. Se guarda con la fecha de ese día, no con la de hoy.</p>
+      <label class="field"><span>¿De qué día?</span><input name="dia" type="date" required min="${min}" max="${ymd()}" value="${fechaIni || addDays(ymd(), -1)}"></label>
+      <p class="atr-ya muted" id="atrYa" aria-live="polite"></p>
+      <p class="apar__t" style="margin:6px 0">¿Cuántos de cada uno?</p>
+      <ul class="atr-lista">${servs.map(x => `<li class="atr-fila" data-s="${x.id}">
+        <span class="atr-nom">${esc(x.nombre)}</span>
+        <label class="atr-precio"><span class="sr-only">Precio de ${esc(x.nombre)}</span>$<input type="number" inputmode="decimal" min="0" max="100000" step="1" value="${Number(x.precio_base) || 0}" data-precio></label>
+        <span class="atr-step"><button type="button" class="icon-btn" data-menos aria-label="Uno menos de ${esc(x.nombre)}">−</button><input type="number" inputmode="numeric" min="0" max="200" value="0" data-n aria-label="Cuántos ${esc(x.nombre)}"><button type="button" class="icon-btn" data-mas aria-label="Uno más de ${esc(x.nombre)}">+</button></span>
+      </li>`).join('')}</ul>
+      <label class="field"><span>Forma de pago</span></label>${chips('forma_pago', PAGOS, 'efectivo')}
+      <label class="field"><span>Lo lavó</span><select name="empleado_id">${empOptions(null, true)}</select></label>
+      <label class="field"><span>Total que dice la libreta ($) <b class="req">opcional, para comparar</b></span><input name="libreta" type="number" inputmode="decimal" min="0" step="1" placeholder="Ej. 3000"></label>
+      <div class="tiles"><div class="tile"><small>Autos</small><strong id="atrN">0</strong></div><div class="tile"><small>Total</small><strong id="atrT">$0</strong><em id="atrDif"></em></div></div>
+      <p class="muted" style="font-size:.85rem">¿Unos pagaron con tarjeta y otros en efectivo? Guarda primero los de efectivo y luego captura los demás con la otra forma de pago.</p>
+      <button class="btn btn--block" type="submit">Guardar</button></form>`);
+    const f = $('#atrF', el);
+    const filas = () => $$('.atr-fila', f).map(li => ({ sid: Number(li.dataset.s), n: Math.max(0, Math.floor(Number($('[data-n]', li).value) || 0)), precio: Number($('[data-precio]', li).value) || 0 }));
+    const calc = () => {
+      const fs = filas(), n = fs.reduce((a, x) => a + x.n, 0), t = fs.reduce((a, x) => a + x.n * x.precio, 0), lib = Number(f.libreta.value);
+      $('#atrN', el).textContent = n; $('#atrT', el).textContent = money(t);
+      const d = lib ? lib - t : 0;
+      $('#atrDif', el).textContent = !f.libreta.value ? '' : Math.abs(d) < 0.5 ? '✅ Cuadra con la libreta' : d > 0 ? `Faltan ${money(d)} para la libreta` : `Te pasaste ${money(-d)} de la libreta`;
+      $('[type=submit]', f).textContent = n ? `Guardar ${n} ${n === 1 ? 'lavado' : 'lavados'} del ${fmtDay(f.dia.value)}` : 'Guardar';
+      return { fs, n, t };
+    };
+    f.addEventListener('click', e => {
+      const b = e.target.closest('[data-mas],[data-menos]'); if (!b) return;
+      const inp = $('[data-n]', b.closest('.atr-fila'));
+      inp.value = Math.max(0, Math.min(200, (Number(inp.value) || 0) + (b.hasAttribute('data-mas') ? 1 : -1))); calc();
+    });
+    f.addEventListener('input', calc);
+    // Lo que ya hay registrado ese día, para no meterlo dos veces
+    let yaT = 0;
+    const verYa = async () => {
+      const d = f.dia.value; calc(); if (!d) return;
+      const box = $('#atrYa', el); box.textContent = 'Revisando ese día…';
+      const { data, error } = await todas(() => db.from('lavados').select('id,monto').gte('fecha', dayStart(d)).lt('fecha', dayStart(addDays(d, 1))).order('id'));
+      if (f.dia.value !== d) return;
+      if (error) { box.textContent = ''; return; }
+      yaT = data.length;
+      box.innerHTML = data.length ? `⚠️ El ${fmtDay(d)} ya tiene <b>${data.length} ${data.length === 1 ? 'lavado' : 'lavados'}</b> por <b>${money(data.reduce((a, x) => a + Number(x.monto), 0))}</b>. Captura solo lo que falta.` : `El ${fmtDay(d)} no tiene lavados registrados.`;
+    };
+    f.dia.addEventListener('change', verYa); verYa();
+    f.addEventListener('submit', async e => {
+      e.preventDefault();
+      const d = f.dia.value, { fs, n, t } = calc(), btn = $('[type=submit]', f);
+      if (!d || d > ymd() || d < min) return toast('Elige un día de los últimos 3 meses', 'error');
+      if (!n) return toast('Pon cuántos lavados hubo de cada servicio', 'error');
+      if (yaT && !btn.dataset.armed) {   // ese día ya tenía registros: confirma para no duplicar
+        btn.dataset.armed = '1'; btn.textContent = 'Ese día ya tenía lavados. ¿Agregar estos? Toca otra vez';
+        setTimeout(() => { delete btn.dataset.armed; calc(); }, 4000);
+        return;
+      }
+      // A mediodía de ese día, hora de Puebla; ya entregados (no aparecen como "en el local")
+      const cuando = `${d}T12:00:00-06:00`;
+      const rows = fs.flatMap(x => Array.from({ length: x.n }, () => ({
+        fecha: cuando, entregado: cuando, servicio_id: x.sid, monto: x.precio, forma_pago: f.forma_pago.value,
+        empleado_id: f.empleado_id.value || null, tipo_vehiculo: 'carro', notas: 'Capturado de la libreta',
+      })));
+      btn.disabled = true; btn.textContent = 'Guardando…';
+      let { error } = await db.from('lavados').insert(rows);
+      if (error && /entregado/.test(error.message || '')) ({ error } = await db.from('lavados').insert(rows.map(({ entregado, ...r }) => r)));   // falta placas.sql
+      btn.disabled = false;
+      if (error) { calc(); return fail(error); }
+      close();
+      toast(`✅ ${n} ${n === 1 ? 'lavado' : 'lavados'} del ${fmtDay(d)} por ${money(t)}`);
+      despues ? despues(d) : go('caja', d);
+    });
+  };
+
   VIEWS.caja = async (fecha = ymd(), main) => {
     const d0 = dayStart(fecha), d1 = dayStart(addDays(fecha, 1));
     const movs = () => [
@@ -1648,6 +1728,7 @@
         <button class="icon-btn" type="button" data-shift="1" aria-label="Día siguiente" ${fecha >= ymd() ? 'disabled' : ''}><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
         <button class="btn btn--sm btn--glass" type="button" data-shift="0">Hoy</button>
       </div>
+      ${fecha < ymd() ? `<p class="card atr-aviso"><span>${L.length ? '¿Faltó anotar algo de este día?' : 'Este día no tiene lavados registrados.'}</span> <button type="button" class="btn btn--sm" id="capDia">📒 Capturar lavados de este día</button></p>` : ''}
       <div class="tiles">
         <div class="tile"><small>Lavados</small><strong>${money(tot.lav)}</strong><em>${L.length} autos</em></div>
         <div class="tile"><small>Productos</small><strong>${money(tot.ven)}</strong><em>${V.length} ventas</em></div>
@@ -1693,6 +1774,7 @@
     $$('[data-shift]', main).forEach(b => b.addEventListener('click', () => go('caja', b.dataset.shift === '0' ? ymd() : addDays(fecha, Number(b.dataset.shift)))));
     $('.datebar input', main).addEventListener('change', e => e.target.value && go('caja', e.target.value));
     $$('tr[data-day]', main).forEach(tr => tr.addEventListener('click', () => go('caja', tr.dataset.day)));
+    $('#capDia', main)?.addEventListener('click', () => capturarDia(fecha));
 
     const cf = $('#cf');
     if (cf) {
